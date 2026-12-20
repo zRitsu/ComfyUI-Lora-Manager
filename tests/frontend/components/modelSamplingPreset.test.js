@@ -579,4 +579,72 @@ describe('model sampling preset frontend', () => {
     sampling.onRemoved();
     vi.useRealTimers();
   });
+
+  it('refreshes matching nodes on lm_sampling_preset_changed while skipping manual, unrelated, and busy nodes', async () => {
+    const { sampling } = makeGraph();
+    extension.setup();
+    const changedListener = api.addEventListener.mock.calls.find(
+      ([name]) => name === 'lm_sampling_preset_changed',
+    )[1];
+
+    // Matching node refreshes and clears removed trigger words
+    sampling.widgets.find((item) => item.name === 'positive_trigger_words').value = 'old pos';
+    api.fetchApi.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        recommended: {
+          values: {
+            steps: 12,
+            cfg: 2,
+            sampler: 'er_sde',
+            scheduler: 'beta',
+            negative_trigger_words: ['from web ui'],
+          },
+          overrides: { steps: 12 },
+        },
+        custom: null,
+      }),
+    });
+    changedListener({
+      detail: {
+        name: 'folder\\model.safetensors',
+        file_path: '/models/folder/model.safetensors',
+      },
+    });
+    await vi.waitFor(() => {
+      expect(sampling.widgets.find((item) => item.name === 'steps').value).toBe(12);
+    });
+    expect(sampling.widgets.find((item) => item.name === 'positive_trigger_words').value).toBe('');
+    expect(sampling.widgets.find((item) => item.name === 'negative_trigger_words').value).toBe('from web ui');
+
+    // Different model is ignored
+    api.fetchApi.mockClear();
+    changedListener({
+      detail: { name: 'folder/other.safetensors', file_path: '/models/folder/other.safetensors' },
+    });
+    expect(api.fetchApi).not.toHaveBeenCalled();
+
+    // Node with local override in flight or queued timer is ignored
+    sampling.__lmSamplingOverrideInFlight = 1;
+    changedListener({
+      detail: { name: 'folder/model.safetensors', file_path: '/models/folder/model.safetensors' },
+    });
+    expect(api.fetchApi).not.toHaveBeenCalled();
+    sampling.__lmSamplingOverrideInFlight = 0;
+
+    sampling.__lmSamplingOverrideTimer = 123;
+    changedListener({
+      detail: { name: 'folder/model.safetensors', file_path: '/models/folder/model.safetensors' },
+    });
+    expect(api.fetchApi).not.toHaveBeenCalled();
+    sampling.__lmSamplingOverrideTimer = null;
+
+    // Manual mode is ignored
+    sampling.widgets.find((item) => item.name === 'preset').value = 'manual';
+    changedListener({
+      detail: { name: 'folder/model.safetensors', file_path: '/models/folder/model.safetensors' },
+    });
+    expect(api.fetchApi).not.toHaveBeenCalled();
+  });
 });

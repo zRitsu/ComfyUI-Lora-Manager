@@ -61,9 +61,11 @@ async def test_get_sampling_presets_errors(routes, error, status):
     assert json.loads(response.text)["success"] is False
 
 
-async def test_save_custom_sampling_preset(routes):
+async def test_save_custom_sampling_preset(routes, monkeypatch):
     service = FakeService()
     routes.sampling_presets = service
+    notified = []
+    monkeypatch.setattr(routes, "_notify_sampling_preset_changed", notified.append)
     preset = {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "normal"}
     response = await routes.save_custom_sampling_preset(DummyRequest(payload={
         "name": "model.safetensors",
@@ -73,11 +75,14 @@ async def test_save_custom_sampling_preset(routes):
     assert response.status == 200
     assert json.loads(response.text)["custom"] == preset
     assert service.saved == (preset, {"file_path": None, "name": "model.safetensors"})
+    assert notified == [{"name": "model.safetensors", "recommended": {"values": {}}, "custom": preset}]
 
 
-async def test_save_sampling_preset_overrides_forwards_fields_and_identity(routes):
+async def test_save_sampling_preset_overrides_forwards_fields_and_identity(routes, monkeypatch):
     service = FakeService()
     routes.sampling_presets = service
+    notified = []
+    monkeypatch.setattr(routes, "_notify_sampling_preset_changed", notified.append)
     response = await routes.save_sampling_preset_overrides(DummyRequest(payload={
         "name": "model.safetensors",
         "overrides": {"steps": 30, "scheduler": None},
@@ -89,6 +94,7 @@ async def test_save_sampling_preset_overrides_forwards_fields_and_identity(route
         {"steps": 30, "scheduler": None},
         {"file_path": None, "name": "model.safetensors", "reset": False},
     )
+    assert notified == [{"name": "model.safetensors", "recommended": {"values": {}}, "custom": None}]
 
 
 async def test_save_sampling_preset_overrides_reset_clears(routes):

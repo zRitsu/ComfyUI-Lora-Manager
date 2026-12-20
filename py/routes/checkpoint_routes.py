@@ -96,6 +96,23 @@ class CheckpointRoutes(BaseModelRoutes):
                 logger.error("Error getting sampling presets: %s", exc, exc_info=True)
             return self._sampling_preset_error(exc)
 
+    @staticmethod
+    def _notify_sampling_preset_changed(result: Dict[str, Any]) -> None:
+        if os.environ.get("LORA_MANAGER_STANDALONE", "0") == "1":
+            return
+        try:
+            from server import PromptServer  # pyright: ignore[reportMissingImports]
+
+            PromptServer.instance.send_sync(
+                "lm_sampling_preset_changed",
+                {
+                    "file_path": result.get("file_path", ""),
+                    "name": result.get("name", ""),
+                },
+            )
+        except Exception:
+            logger.debug("Unable to notify ComfyUI sampling preset nodes", exc_info=True)
+
     async def save_custom_sampling_preset(self, request: web.Request) -> web.Response:
         try:
             data = await request.json()
@@ -104,6 +121,7 @@ class CheckpointRoutes(BaseModelRoutes):
                 file_path=data.get("file_path"),
                 name=data.get("name"),
             )
+            self._notify_sampling_preset_changed(result)
             return web.json_response({"success": True, **result})
         except Exception as exc:
             if not isinstance(exc, (ValueError, LookupError)):
@@ -119,6 +137,7 @@ class CheckpointRoutes(BaseModelRoutes):
                 name=data.get("name"),
                 reset=bool(data.get("reset")),
             )
+            self._notify_sampling_preset_changed(result)
             return web.json_response({"success": True, **result})
         except Exception as exc:
             if not isinstance(exc, (ValueError, LookupError)):

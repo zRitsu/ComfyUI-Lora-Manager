@@ -92,8 +92,9 @@ function modelIdentity(node) {
 /** Whether two identities point at the same model. */
 function sameIdentity(left, right) {
   if (!left || !right) return false;
+  const normalizeName = (value) => String(value || "").replace(/\\/g, "/");
   return Boolean(
-    (left.name && left.name === right.name) ||
+    (left.name && right.name && normalizeName(left.name) === normalizeName(right.name)) ||
       (left.file_path && left.file_path === right.file_path),
   );
 }
@@ -435,7 +436,7 @@ function unavailableMessage(field, value, replacement) {
   );
 }
 
-export async function applySelectedPreset(node) {
+export async function applySelectedPreset(node, { forceSyncTriggers = false } = {}) {
   const presetWidget = getWidgetByName(node, "preset");
   const preset = presetWidget?.value;
   updateActionButton(node);
@@ -535,7 +536,7 @@ export async function applySelectedPreset(node) {
           const wasMirrored =
             Object.prototype.hasOwnProperty.call(prevMirrored, outputName)
             && currentText === prevMirrored[outputName];
-          if (hasCustomPreset || (modelOrPresetChanged && wasMirrored)) {
+          if (hasCustomPreset || forceSyncTriggers || (modelOrPresetChanged && wasMirrored)) {
             resolvedTriggers[field] = [];
             values[field] = "";
             nextMirrored[outputName] = "";
@@ -749,7 +750,7 @@ async function restoreRecommended(node) {
       );
     }
     node.__lmSamplingOverrides = {};
-    await applySelectedPreset(node);
+    await applySelectedPreset(node, { forceSyncTriggers: true });
     flashStatus(
       node,
       t("samplingPreset.restored", "Restored the inferred recommended values"),
@@ -1086,6 +1087,29 @@ app.registerExtension({
         console.warn(`LoRA Manager: ${warning}`);
       }
       if (warnings.length) setStatusLines(match.node, warnings);
+    });
+
+    api.addEventListener("lm_sampling_preset_changed", (event) => {
+      const detail = event.detail || {};
+      const changedIdentity = {
+        name: detail.name || "",
+        file_path: detail.file_path || "",
+      };
+      for (const { node } of getAllGraphNodes()) {
+        if (node.comfyClass !== NODE_CLASS) continue;
+        if (getWidgetByName(node, "preset")?.value === "manual") continue;
+        if (
+          (node.__lmSamplingOverrideInFlight || 0) > 0
+          || node.__lmSamplingSaveInProgress
+          || node.__lmSamplingRestoring
+          || node.__lmSamplingOverrideTimer != null
+        ) {
+          continue;
+        }
+        if (sameIdentity(modelIdentity(node), changedIdentity)) {
+          void applySelectedPreset(node, { forceSyncTriggers: true });
+        }
+      }
     });
   },
 
