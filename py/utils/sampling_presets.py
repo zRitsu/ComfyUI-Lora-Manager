@@ -7,8 +7,14 @@ import re
 from collections import Counter
 from typing import Any, Iterable, Mapping, Optional
 
+from .trigger_words import iter_trigger_words
+
 
 SAMPLING_FIELDS = ("steps", "cfg", "sampler", "scheduler")
+TRIGGER_FIELDS = ("trigger_words", "negative_trigger_words")
+OPTIONAL_SAMPLING_FIELDS = TRIGGER_FIELDS
+ALL_SAMPLING_FIELDS = SAMPLING_FIELDS + OPTIONAL_SAMPLING_FIELDS
+MAX_TRIGGER_WORD_GROUPS = 100
 
 _SAMPLER_ALIASES = {
     "euler a": "euler_ancestral",
@@ -80,6 +86,55 @@ def _scheduler_value(value: Any) -> Optional[str]:
     return _normalize_name(value).replace(" ", "_")
 
 
+def normalize_trigger_words(
+    value: Any, *, field_name: str = "trigger_words"
+) -> list[str]:
+    """Normalize trigger words into an ordered, deduplicated list of strings."""
+
+    if isinstance(value, str):
+        raw_items: list[Any] = value.splitlines()
+    elif isinstance(value, (list, tuple)):
+        raw_items = list(value)
+    else:
+        raise ValueError(f"{field_name} must be a list of strings or a string")
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        if not isinstance(item, str):
+            raise ValueError(f"{field_name} must be a list of strings or a string")
+        cleaned = " ".join(item.split())
+        if not cleaned or cleaned in seen:
+            continue
+        seen.add(cleaned)
+        normalized.append(cleaned)
+
+    if len(normalized) > MAX_TRIGGER_WORD_GROUPS:
+        raise ValueError(
+            f"{field_name} cannot exceed {MAX_TRIGGER_WORD_GROUPS} entries"
+        )
+    return normalized
+
+
+def format_trigger_words(value: Any) -> str:
+    """Format trigger words for display or node STRING output."""
+
+    if value is None:
+        return ""
+    if isinstance(value, str):
+        return " ".join(value.split())
+    if isinstance(value, (list, tuple)):
+        parts = []
+        for item in value:
+            if not isinstance(item, str):
+                continue
+            cleaned = " ".join(item.split())
+            if cleaned:
+                parts.append(cleaned)
+        return ", ".join(parts)
+    return ""
+
+
 def _mode(values: Iterable[Any]) -> tuple[Any, int, int]:
     candidates = [value for value in values if value is not None]
     if not candidates:
@@ -88,13 +143,16 @@ def _mode(values: Iterable[Any]) -> tuple[Any, int, int]:
     return value, votes, len(candidates)
 
 
-def infer_recommended_preset(images: Any) -> dict[str, Any]:
+def infer_recommended_preset(
+    images: Any, trained_words: Any = None
+) -> dict[str, Any]:
     """Infer each field independently from the most common example value."""
 
     steps = []
     cfg = []
     samplers = []
     schedulers = []
+    negative_prompts = []
     example_count = 0
     examples_with_metadata = 0
     for image in images if isinstance(images, list) else []:
@@ -114,6 +172,12 @@ def infer_recommended_preset(images: Any) -> dict[str, Any]:
         else:
             samplers.append(None)
         schedulers.append(_scheduler_value(meta.get("scheduler")) or named_scheduler)
+        raw_negative = meta.get("negativePrompt") or meta.get("negative_prompt")
+        if isinstance(raw_negative, str):
+            cleaned_negative = " ".join(raw_negative.split())
+            negative_prompts.append(cleaned_negative or None)
+        else:
+            negative_prompts.append(None)
 
     values: dict[str, Any] = {}
     field_sources: dict[str, Any] = {}
@@ -134,6 +198,24 @@ def infer_recommended_preset(images: Any) -> dict[str, Any]:
         status = "partial"
     else:
         status = "available"
+
+    inferred_words: list[str] = []
+    seen_words: set[str] = set()
+    for word in iter_trigger_words({"trainedWords": trained_words}):
+        if word not in seen_words:
+            seen_words.add(word)
+            inferred_words.append(word)
+    if inferred_words:
+        values["trigger_words"] = inferred_words
+
+    neg_value, neg_votes, neg_total = _mode(negative_prompts)
+    if neg_value is not None:
+        values["negative_trigger_words"] = [neg_value]
+        field_sources["negative_trigger_words"] = {
+            "votes": neg_votes,
+            "total": neg_total,
+        }
+
     return {
         "values": values,
         "status": status,
@@ -148,7 +230,7 @@ def validate_custom_preset(value: Any) -> dict[str, Any]:
 
     if not isinstance(value, Mapping):
         raise ValueError("preset must be an object")
-    unknown = set(value) - set(SAMPLING_FIELDS)
+    unknown = set(value) - set(ALL_SAMPLING_FIELDS)
     if unknown:
         raise ValueError(f"Unknown preset fields: {', '.join(sorted(unknown))}")
     missing = [field for field in SAMPLING_FIELDS if field not in value]
@@ -170,12 +252,20 @@ def validate_custom_preset(value: Any) -> dict[str, Any]:
     sampler, _ = map_sampler_name(value["sampler"])
     if not sampler:
         raise ValueError("sampler must be a non-empty string")
-    return {
+    preset: dict[str, Any] = {
         "steps": steps,
         "cfg": cfg,
         "sampler": sampler,
         "scheduler": scheduler,
     }
+    for trigger_field in TRIGGER_FIELDS:
+        if trigger_field in value and value[trigger_field] is not None:
+            normalized_words = normalize_trigger_words(
+                value[trigger_field], field_name=trigger_field
+            )
+            if normalized_words:
+                preset[trigger_field] = normalized_words
+    return preset
 
 
 def validate_overrides(value: Any) -> dict[str, Any]:
@@ -189,12 +279,12 @@ def validate_overrides(value: Any) -> dict[str, Any]:
 
     if not isinstance(value, Mapping):
         raise ValueError("overrides must be an object")
-    unknown = set(value) - set(SAMPLING_FIELDS)
+    unknown = set(value) - set(ALL_SAMPLING_FIELDS)
     if unknown:
         raise ValueError(f"Unknown preset fields: {', '.join(sorted(unknown))}")
 
     normalized: dict[str, Any] = {}
-    for field in SAMPLING_FIELDS:
+    for field in ALL_SAMPLING_FIELDS:
         raw = value.get(field)
         if raw is None:
             continue
@@ -215,6 +305,8 @@ def validate_overrides(value: Any) -> dict[str, Any]:
             if not sampler:
                 raise ValueError("sampler must be a non-empty string")
             normalized[field] = sampler
+        elif field in TRIGGER_FIELDS:
+            normalized[field] = normalize_trigger_words(raw, field_name=field)
         else:
             scheduler = _scheduler_value(raw)
             if scheduler is None:

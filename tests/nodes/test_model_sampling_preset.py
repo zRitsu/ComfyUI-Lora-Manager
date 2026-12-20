@@ -31,8 +31,8 @@ def test_manual_uses_widget_snapshot_without_model_lookup(monkeypatch):
     )
 
     assert ModelSamplingPresetLM().get_sampling_params(
-        object(), "manual", 17, 2.5, "euler", "normal", id="7"
-    ) == (17, 2.5, "euler", "normal")
+        object(), "manual", 17, 2.5, "euler", "normal", "my_pos", "my_neg", id="7"
+    ) == (17, 2.5, "euler", "normal", "my_pos", "my_neg")
 
 
 @pytest.fixture
@@ -55,6 +55,8 @@ async def fake_presets(file_path, **kwargs):
                 "cfg": 1.0,
                 "sampler": "euler_ancestral",
                 "scheduler": "beta",
+                "trigger_words": ["masterpiece", "anime style"],
+                "negative_trigger_words": ["low quality", "blurry"],
             }
         },
         "custom": {
@@ -62,19 +64,31 @@ async def fake_presets(file_path, **kwargs):
             "cfg": 4.5,
             "sampler": "dpmpp_2m",
             "scheduler": "karras",
+            "trigger_words": ["custom trigger"],
+            "negative_trigger_words": ["custom negative"],
         },
     }
 
 
 @pytest.mark.parametrize(
-    "preset,expected",
+    "preset,expected,expected_pos_groups,expected_neg_groups",
     [
-        ("recommended", (8, 1.0, "euler_ancestral", "beta")),
-        ("custom", (30, 4.5, "dpmpp_2m", "karras")),
+        (
+            "recommended",
+            (8, 1.0, "euler_ancestral", "beta", "masterpiece, anime style", "low quality, blurry"),
+            ["masterpiece", "anime style"],
+            ["low quality", "blurry"],
+        ),
+        (
+            "custom",
+            (30, 4.5, "dpmpp_2m", "karras", "custom trigger", "custom negative"),
+            ["custom trigger"],
+            ["custom negative"],
+        ),
     ],
 )
 def test_dynamic_presets_use_actual_model_and_mirror_values(
-    dynamic_model, monkeypatch, preset, expected
+    dynamic_model, monkeypatch, preset, expected, expected_pos_groups, expected_neg_groups
 ):
     monkeypatch.setattr(SamplingPresetService, "get_presets_for_file", fake_presets)
     events = []
@@ -85,7 +99,7 @@ def test_dynamic_presets_use_actual_model_and_mirror_values(
     )
 
     result = ModelSamplingPresetLM().get_sampling_params(
-        object(), preset, 20, 7.0, "euler", "normal", id="7"
+        object(), preset, 20, 7.0, "euler", "normal", "stale pos", "stale neg", id="7"
     )
 
     assert result == expected
@@ -96,7 +110,11 @@ def test_dynamic_presets_use_actual_model_and_mirror_values(
         "cfg": expected[1],
         "sampler_name": expected[2],
         "scheduler": expected[3],
+        "positive_trigger_words": expected[4],
+        "negative_trigger_words": expected[5],
     }
+    assert events[0][1]["trigger_word_groups"] == expected_pos_groups
+    assert events[0][1]["negative_trigger_word_groups"] == expected_neg_groups
 
 
 async def incomplete_presets(file_path, **kwargs):
@@ -111,30 +129,61 @@ def test_partial_and_unsupported_values_fall_back_per_field(dynamic_model, monke
     monkeypatch.setattr(ModelSamplingPresetLM, "_send_update", staticmethod(lambda *args, **kwargs: None))
 
     assert ModelSamplingPresetLM().get_sampling_params(
-        object(), "recommended", 20, 7.0, "euler", "normal", id="7"
-    ) == (8, 7.0, "euler", "normal")
+        object(), "recommended", 20, 7.0, "euler", "normal", "stale", "stale neg", id="7"
+    ) == (8, 7.0, "euler", "normal", "", "")
 
 
 def test_dynamic_preset_declares_execution_invalidation():
     assert ModelSamplingPresetLM.IS_CHANGED(
-        "recommended", 20, 7.0, "euler", "normal"
-    ) != ModelSamplingPresetLM.IS_CHANGED("recommended", 20, 7.0, "euler", "normal")
-    assert ModelSamplingPresetLM.IS_CHANGED("manual", 20, 7.0, "euler", "normal") == (
+        "recommended", 20, 7.0, "euler", "normal", "a", "n"
+    ) != ModelSamplingPresetLM.IS_CHANGED("recommended", 20, 7.0, "euler", "normal", "a", "n")
+    assert ModelSamplingPresetLM.IS_CHANGED("manual", 20, 7.0, "euler", "normal", "a", "n") == (
         20,
         7.0,
         "euler",
         "normal",
+        "a",
+        "n",
     )
-    assert ModelSamplingPresetLM.IS_CHANGED("manual", 21, 7.0, "euler", "normal") != (
+    assert ModelSamplingPresetLM.IS_CHANGED("manual", 21, 7.0, "euler", "normal", "a", "n") != (
         20,
         7.0,
         "euler",
         "normal",
+        "a",
+        "n",
+    )
+    assert ModelSamplingPresetLM.IS_CHANGED("manual", 20, 7.0, "euler", "normal", "b", "n") != (
+        20,
+        7.0,
+        "euler",
+        "normal",
+        "a",
+        "n",
+    )
+    assert ModelSamplingPresetLM.IS_CHANGED("manual", 20, 7.0, "euler", "normal", "a", "m") != (
+        20,
+        7.0,
+        "euler",
+        "normal",
+        "a",
+        "n",
     )
 
 
 def test_sampler_and_scheduler_outputs_accept_widget_inputs():
-    assert ModelSamplingPresetLM.RETURN_TYPES == ("INT", "FLOAT", "*", "*")
+    assert ModelSamplingPresetLM.RETURN_TYPES == ("INT", "FLOAT", "*", "*", "STRING", "STRING")
+    assert ModelSamplingPresetLM.RETURN_NAMES == (
+        "steps",
+        "cfg",
+        "sampler_name",
+        "scheduler",
+        "positive_trigger_words",
+        "negative_trigger_words",
+    )
+    optional = ModelSamplingPresetLM.INPUT_TYPES()["optional"]
+    assert optional["positive_trigger_words"][1]["multiline"] is True
+    assert optional["negative_trigger_words"][1]["multiline"] is True
 
 
 def test_uninstalled_widget_values_fall_back_to_the_first_installed(dynamic_model, monkeypatch):
@@ -147,10 +196,10 @@ def test_uninstalled_widget_values_fall_back_to_the_first_installed(dynamic_mode
     )
 
     result = ModelSamplingPresetLM().get_sampling_params(
-        object(), "recommended", 20, 7.0, "bogus_widget_sampler", "bogus_scheduler", id="7"
+        object(), "recommended", 20, 7.0, "bogus_widget_sampler", "bogus_scheduler", "stale", "stale neg", id="7"
     )
 
-    assert result == (8, 7.0, "euler", "normal")
+    assert result == (8, 7.0, "euler", "normal", "", "")
     warnings = events[0][1]["warnings"]
     assert any("Sampler" in warning and "not installed" in warning for warning in warnings)
     assert any("Scheduler" in warning and "not installed" in warning for warning in warnings)
@@ -176,6 +225,6 @@ def test_category_alias_is_resolved_before_the_widget_fallback(dynamic_model, mo
         object(), "recommended", 20, 7.0, "euler", "normal", id="7"
     )
 
-    assert result == (20, 7.0, "res_3m", "normal")
+    assert result == (20, 7.0, "res_3m", "normal", "", "")
     warnings = events[0][1]["warnings"]
     assert any("category alias" in warning for warning in warnings)

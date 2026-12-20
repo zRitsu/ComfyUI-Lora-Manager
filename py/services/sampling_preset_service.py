@@ -40,7 +40,10 @@ class SamplingPresetService:
     ) -> dict[str, Any]:
         civitai = metadata.get("civitai")
         images = civitai.get("images") if isinstance(civitai, Mapping) else []
-        recommended = infer_recommended_preset(images)
+        trained_words = (
+            civitai.get("trainedWords") if isinstance(civitai, Mapping) else None
+        )
+        recommended = infer_recommended_preset(images, trained_words=trained_words)
         if not isinstance(civitai, Mapping) or not civitai:
             recommended["status"] = "no_metadata"
         overrides = read_overrides(metadata)

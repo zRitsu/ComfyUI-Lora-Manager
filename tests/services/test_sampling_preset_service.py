@@ -224,3 +224,129 @@ async def test_overrides_are_validated_before_writing(service, model):
         await presets.save_overrides({"bogus": 1}, name="folder/model.safetensors")
     assert not scanner.updates
     assert "sampling_presets" not in json.loads(model.with_suffix(".metadata.json").read_text())
+
+
+async def test_trigger_words_recommended_override_clear_and_restore(service, model):
+    presets, _ = service
+    sidecar_path = model.with_suffix(".metadata.json")
+    data = json.loads(sidecar_path.read_text())
+    data["civitai"]["trainedWords"] = ["masterpiece, anime", "dramatic lighting"]
+    sidecar_path.write_text(json.dumps(data))
+
+    initial = await presets.get_presets(name="folder/model.safetensors")
+    assert initial["recommended"]["inferred"]["trigger_words"] == [
+        "masterpiece, anime",
+        "dramatic lighting",
+    ]
+    assert initial["recommended"]["values"]["trigger_words"] == [
+        "masterpiece, anime",
+        "dramatic lighting",
+    ]
+
+    overridden = await presets.save_overrides(
+        {"trigger_words": ["custom trigger"]}, name="folder/model.safetensors"
+    )
+    assert overridden["recommended"]["overrides"]["trigger_words"] == ["custom trigger"]
+    assert overridden["recommended"]["values"]["trigger_words"] == ["custom trigger"]
+
+    cleared = await presets.save_overrides(
+        {"trigger_words": []}, name="folder/model.safetensors"
+    )
+    assert cleared["recommended"]["overrides"]["trigger_words"] == []
+    assert cleared["recommended"]["values"]["trigger_words"] == []
+
+    restored = await presets.save_overrides(
+        {"trigger_words": None}, name="folder/model.safetensors"
+    )
+    assert "trigger_words" not in restored["recommended"]["overrides"]
+    assert restored["recommended"]["values"]["trigger_words"] == [
+        "masterpiece, anime",
+        "dramatic lighting",
+    ]
+
+
+async def test_custom_preset_saves_and_clears_trigger_words(service, model):
+    presets, _ = service
+    saved = await presets.save_custom_preset(
+        {
+            "steps": 10,
+            "cfg": 1.5,
+            "sampler": "euler",
+            "scheduler": "normal",
+            "trigger_words": ["custom_tag", "custom_tag", "second"],
+        },
+        name="folder/model.safetensors",
+    )
+    assert saved["custom"]["trigger_words"] == ["custom_tag", "second"]
+
+    cleared = await presets.save_custom_preset(
+        {
+            "steps": 10,
+            "cfg": 1.5,
+            "sampler": "euler",
+            "scheduler": "normal",
+            "trigger_words": [],
+        },
+        name="folder/model.safetensors",
+    )
+    assert "trigger_words" not in cleared["custom"]
+
+
+async def test_negative_trigger_words_inferred_override_clear_restore_and_custom(service, model):
+    presets, _ = service
+    sidecar_path = model.with_suffix(".metadata.json")
+    data = json.loads(sidecar_path.read_text())
+    data["civitai"]["images"] = [
+        {"meta": {"steps": 8, "cfgScale": 1, "sampler": "Euler a", "scheduler": "normal", "negativePrompt": "low quality, blurry"}},
+        {"meta": {"steps": 8, "cfgScale": 1, "sampler": "Euler a", "scheduler": "normal", "negativePrompt": "low quality, blurry"}},
+    ]
+    sidecar_path.write_text(json.dumps(data))
+
+    initial = await presets.get_presets(name="folder/model.safetensors")
+    assert initial["recommended"]["inferred"]["negative_trigger_words"] == ["low quality, blurry"]
+    assert initial["recommended"]["values"]["negative_trigger_words"] == ["low quality, blurry"]
+
+    overridden = await presets.save_overrides(
+        {"negative_trigger_words": ["bad anatomy"]}, name="folder/model.safetensors"
+    )
+    assert overridden["recommended"]["overrides"]["negative_trigger_words"] == ["bad anatomy"]
+    assert overridden["recommended"]["values"]["negative_trigger_words"] == ["bad anatomy"]
+
+    cleared = await presets.save_overrides(
+        {"negative_trigger_words": []}, name="folder/model.safetensors"
+    )
+    assert cleared["recommended"]["overrides"]["negative_trigger_words"] == []
+    assert cleared["recommended"]["values"]["negative_trigger_words"] == []
+
+    restored = await presets.save_overrides(
+        {"negative_trigger_words": None}, name="folder/model.safetensors"
+    )
+    assert "negative_trigger_words" not in restored["recommended"]["overrides"]
+    assert restored["recommended"]["values"]["negative_trigger_words"] == ["low quality, blurry"]
+
+    saved_custom = await presets.save_custom_preset(
+        {
+            "steps": 10,
+            "cfg": 1.5,
+            "sampler": "euler",
+            "scheduler": "normal",
+            "trigger_words": ["pos"],
+            "negative_trigger_words": ["neg1", "neg1", "neg2"],
+        },
+        name="folder/model.safetensors",
+    )
+    assert saved_custom["custom"]["trigger_words"] == ["pos"]
+    assert saved_custom["custom"]["negative_trigger_words"] == ["neg1", "neg2"]
+
+    cleared_custom = await presets.save_custom_preset(
+        {
+            "steps": 10,
+            "cfg": 1.5,
+            "sampler": "euler",
+            "scheduler": "normal",
+            "trigger_words": ["pos"],
+            "negative_trigger_words": [],
+        },
+        name="folder/model.safetensors",
+    )
+    assert "negative_trigger_words" not in cleared_custom["custom"]

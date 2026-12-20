@@ -14,7 +14,7 @@ const {
   API_MODULE: new URL('../../../scripts/api.js', import.meta.url).pathname,
   UTILS_MODULE: new URL('../../../web/comfyui/utils.js', import.meta.url).pathname,
   app: { extensionManager: { toast: { add: vi.fn() } }, graph: {} },
-  api: { fetchApi: vi.fn(), addEventListener: vi.fn() },
+  api: { fetchApi: vi.fn(), addEventListener: vi.fn(), dispatchEvent: vi.fn() },
   registerExtension: vi.fn(),
 }));
 
@@ -22,7 +22,9 @@ vi.mock(APP_MODULE, () => ({ app: { ...app, registerExtension } }));
 vi.mock(API_MODULE, () => ({ api }));
 vi.mock(UTILS_MODULE, () => ({
   getAllGraphNodes: vi.fn(() => globalThis.__samplingNodes || []),
+  getConnectedTriggerToggleNodes: vi.fn(() => globalThis.__connectedToggleNodes || []),
   getLinkFromGraph: vi.fn((graph, linkId) => graph?.links?.[linkId] || null),
+  getNodeReference: vi.fn((node) => node ? { node_id: node.id, graph_id: node.graph?.id ?? 'root' } : null),
   getWidgetByName: vi.fn((node, name) => node.widgets?.find((widget) => widget.name === name) || null),
 }));
 
@@ -47,6 +49,8 @@ function makeGraph() {
       widget('cfg', 7),
       widget('sampler_name', 'euler', { values: ['euler', 'er_sde', 'dpmpp_2m'] }),
       widget('scheduler', 'normal', { values: ['normal', 'beta'] }),
+      widget('positive_trigger_words', ''),
+      widget('negative_trigger_words', ''),
     ],
     addWidget: vi.fn(() => ({ serialize: true })),
     setDirtyCanvas: vi.fn(),
@@ -71,6 +75,7 @@ describe('model sampling preset frontend', () => {
     registeredExtension ||= registerExtension.mock.calls[0]?.[0];
     vi.clearAllMocks();
     delete globalThis.__samplingNodes;
+    delete globalThis.__connectedToggleNodes;
     ({ resolveSourceModelName, applySelectedPreset } = await import(MODULE));
     registeredExtension ||= registerExtension.mock.calls[0]?.[0];
     extension = registeredExtension;
@@ -370,5 +375,123 @@ describe('model sampling preset frontend', () => {
     expect(url).toBe('/api/lm/checkpoints/sampling-presets/overrides');
     expect(JSON.parse(options.body)).toMatchObject({ reset: true });
     sampling.onRemoved();
+  });
+
+  it('applies, clears, and syncs positive and negative trigger words independently to connected TriggerWord Toggle nodes', async () => {
+    const { sampling, graph } = makeGraph();
+    const posToggle = { id: 10, comfyClass: 'TriggerWord Toggle (LoraManager)', graph: { id: 'root' } };
+    const negToggle = { id: 11, comfyClass: 'TriggerWord Toggle (LoraManager)', graph: { id: 'root' } };
+    sampling.outputs = [
+      { name: 'steps', links: [] },
+      { name: 'cfg', links: [] },
+      { name: 'sampler_name', links: [] },
+      { name: 'scheduler', links: [] },
+      { name: 'positive_trigger_words', links: [201] },
+      { name: 'negative_trigger_words', links: [202] },
+    ];
+    graph.links[201] = { target_id: 10 };
+    graph.links[202] = { target_id: 11 };
+    const baseGetNode = graph.getNodeById;
+    graph.getNodeById = (id) => {
+      if (id === 10) return posToggle;
+      if (id === 11) return negToggle;
+      return baseGetNode(id);
+    };
+
+    function NodeType() {}
+    extension.beforeRegisterNodeDef(NodeType, { name: sampling.comfyClass });
+    NodeType.prototype.onNodeCreated.call(sampling);
+
+    api.fetchApi.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        recommended: {
+          values: {
+            steps: 8,
+            cfg: 1,
+            trigger_words: ['masterpiece', 'anime'],
+            negative_trigger_words: ['low quality', 'blurry'],
+          },
+          overrides: {},
+        },
+        custom: null,
+      }),
+    });
+    await applySelectedPreset(sampling);
+    expect(sampling.widgets.find((item) => item.name === 'positive_trigger_words').value).toBe('masterpiece, anime');
+    expect(sampling.widgets.find((item) => item.name === 'negative_trigger_words').value).toBe('low quality, blurry');
+    expect(api.dispatchEvent).toHaveBeenCalledTimes(2);
+    expect(api.dispatchEvent.mock.calls[0][0].detail).toEqual({
+      id: 10,
+      graph_id: 'root',
+      message: 'masterpiece, anime',
+      groups: ['masterpiece', 'anime'],
+    });
+    expect(api.dispatchEvent.mock.calls[1][0].detail).toEqual({
+      id: 11,
+      graph_id: 'root',
+      message: 'low quality, blurry',
+      groups: ['low quality', 'blurry'],
+    });
+
+    // Switching to a model with no trigger words clears both widgets and toggles
+    api.fetchApi.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        recommended: { values: { steps: 12 }, overrides: {} },
+        custom: null,
+      }),
+    });
+    await applySelectedPreset(sampling);
+    expect(sampling.widgets.find((item) => item.name === 'positive_trigger_words').value).toBe('');
+    expect(sampling.widgets.find((item) => item.name === 'negative_trigger_words').value).toBe('');
+    expect(api.dispatchEvent).toHaveBeenCalledTimes(4);
+    expect(api.dispatchEvent.mock.calls[2][0].detail.message).toBe('');
+    expect(api.dispatchEvent.mock.calls[3][0].detail.message).toBe('');
+    sampling.onRemoved();
+  });
+
+  it('saves positive and negative trigger word overrides (including clearing to []) and custom preset', async () => {
+    vi.useFakeTimers();
+    const { sampling } = makeGraph();
+    function NodeType() {}
+    extension.beforeRegisterNodeDef(NodeType, { name: sampling.comfyClass });
+    NodeType.prototype.onNodeCreated.call(sampling);
+    api.fetchApi.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        recommended: { overrides: { trigger_words: [], negative_trigger_words: ['blurry'] } },
+        custom: null,
+      }),
+    });
+
+    const posWidget = sampling.widgets.find((item) => item.name === 'positive_trigger_words');
+    const negWidget = sampling.widgets.find((item) => item.name === 'negative_trigger_words');
+    posWidget.callback('');
+    negWidget.callback('blurry');
+    await vi.advanceTimersByTimeAsync(600);
+    const [overrideUrl, overrideOpts] = api.fetchApi.mock.calls[0];
+    expect(overrideUrl).toBe('/api/lm/checkpoints/sampling-presets/overrides');
+    expect(JSON.parse(overrideOpts.body)).toEqual({
+      name: 'folder/model.safetensors',
+      overrides: { trigger_words: [], negative_trigger_words: ['blurry'] },
+    });
+
+    // Save custom preset with both positive and negative trigger words
+    sampling.widgets.find((item) => item.name === 'preset').value = 'custom';
+    posWidget.value = 'my custom pos';
+    negWidget.value = 'my custom neg';
+    const saveCallback = sampling.addWidget.mock.calls[0][3];
+    saveCallback();
+    await vi.advanceTimersByTimeAsync(50);
+    const [customUrl, customOpts] = api.fetchApi.mock.calls[1];
+    expect(customUrl).toBe('/api/lm/checkpoints/sampling-presets/custom');
+    expect(JSON.parse(customOpts.body).preset.trigger_words).toEqual(['my custom pos']);
+    expect(JSON.parse(customOpts.body).preset.negative_trigger_words).toEqual(['my custom neg']);
+    sampling.onRemoved();
+    vi.useRealTimers();
   });
 });

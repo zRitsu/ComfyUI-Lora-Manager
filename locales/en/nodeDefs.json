@@ -52,7 +52,7 @@
   },
   "Model Sampling Preset (LoraManager)": {
     "display_name": "Model Sampling Preset (LoraManager)",
-    "description": "Resolve steps, CFG, sampler and scheduler for a checkpoint or diffusion model. Recommended and Custom are resolved again from the actual MODEL at execution and mirrored back to the widgets. Manual uses the current widget values without reading or writing presets."
+    "description": "Resolve steps, CFG, sampler, scheduler, and positive/negative trigger words for a checkpoint or diffusion model. Recommended and Custom are resolved again from the actual MODEL at execution and mirrored back to the widgets. Manual uses the current widget values without reading or writing presets."
   },
   "Prompt (LoraManager)": {
     "display_name": "Prompt (LoraManager)",

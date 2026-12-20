@@ -2,7 +2,9 @@ import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import {
   getAllGraphNodes,
+  getConnectedTriggerToggleNodes,
   getLinkFromGraph,
+  getNodeReference,
   getWidgetByName,
 } from "./utils.js";
 import { t } from "./i18n.js";
@@ -19,6 +21,12 @@ const VALUE_WIDGETS = {
   cfg: "cfg",
   sampler: "sampler_name",
   scheduler: "scheduler",
+  trigger_words: "positive_trigger_words",
+  negative_trigger_words: "negative_trigger_words",
+};
+const TRIGGER_OUTPUTS = {
+  trigger_words: "positive_trigger_words",
+  negative_trigger_words: "negative_trigger_words",
 };
 /** Preset fields whose value must exist in this install before it is applied. */
 const INSTALLED_FIELDS = new Set(["sampler", "scheduler"]);
@@ -90,13 +98,111 @@ function sameIdentity(left, right) {
   );
 }
 
+function formatTriggerWords(value) {
+  if (value == null) return "";
+  if (typeof value === "string") return value.trim().replace(/\s+/g, " ");
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => typeof item === "string")
+      .map((item) => item.trim().replace(/\s+/g, " "))
+      .filter(Boolean)
+      .join(", ");
+  }
+  return "";
+}
+
+function parseTriggerWords(value) {
+  const items = Array.isArray(value)
+    ? value
+    : typeof value === "string"
+      ? value.split(/\r?\n/)
+      : [];
+  const result = [];
+  const seen = new Set();
+  for (const item of items) {
+    if (typeof item !== "string") continue;
+    const cleaned = item.trim().replace(/\s+/g, " ");
+    if (!cleaned || seen.has(cleaned)) continue;
+    seen.add(cleaned);
+    result.push(cleaned);
+  }
+  return result;
+}
+
+function getConnectedTriggerToggleNodesForOutput(node, outputName) {
+  if (!Array.isArray(node?.outputs)) {
+    if (
+      outputName === "positive_trigger_words"
+      && typeof getConnectedTriggerToggleNodes === "function"
+    ) {
+      return getConnectedTriggerToggleNodes(node) || [];
+    }
+    return [];
+  }
+  const output = node.outputs.find((item) => item?.name === outputName);
+  if (!output?.links?.length) return [];
+  const connected = [];
+  const seen = new Set();
+  for (const linkId of output.links) {
+    const link = getLinkFromGraph(node.graph, linkId);
+    if (!link) continue;
+    const target = node.graph?.getNodeById?.(link.target_id);
+    if (
+      target
+      && !seen.has(target)
+      && (target.comfyClass || target.type) === "TriggerWord Toggle (LoraManager)"
+    ) {
+      seen.add(target);
+      connected.push(target);
+    }
+  }
+  return connected;
+}
+
+function syncConnectedTriggerWordToggles(node, outputName, value, groups = null) {
+  if (
+    typeof getNodeReference !== "function"
+    || typeof api.dispatchEvent !== "function"
+  ) {
+    return;
+  }
+  const connected = getConnectedTriggerToggleNodesForOutput(node, outputName);
+  if (!connected.length) return;
+  const message = formatTriggerWords(value);
+  const resolvedGroups = Array.isArray(groups)
+    ? groups
+    : Array.isArray(value)
+      ? parseTriggerWords(value)
+      : parseTriggerWords(message);
+
+  for (const target of connected) {
+    const ref = getNodeReference(target);
+    if (!ref) continue;
+    api.dispatchEvent(
+      new CustomEvent("trigger_word_update", {
+        detail: {
+          id: ref.node_id,
+          graph_id: ref.graph_id,
+          message,
+          groups: resolvedGroups,
+        },
+      }),
+    );
+  }
+}
+
 function currentValues(node) {
-  return Object.fromEntries(
-    Object.entries(VALUE_WIDGETS).map(([field, widgetName]) => [
-      field,
-      getWidgetByName(node, widgetName)?.value,
-    ]),
-  );
+  const values = {};
+  for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
+    const raw = getWidgetByName(node, widgetName)?.value;
+    if (field in TRIGGER_OUTPUTS) {
+      const parsed = parseTriggerWords(raw);
+      if (parsed.length > 0) values[field] = parsed;
+      continue;
+    }
+    values[field] = raw;
+  }
+  return values;
 }
 
 function widgetOptions(widget) {
@@ -135,9 +241,10 @@ function setWidgetValues(node, values, { partial = false } = {}) {
   node.__lmApplyingSamplingPreset = true;
   try {
     for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
-      if (partial && values?.[field] == null) continue;
+      const nextValue = values?.[field] ?? values?.[widgetName];
+      if (partial && nextValue == null) continue;
       const widget = getWidgetByName(node, widgetName);
-      if (widget && values?.[field] != null) widget.value = values[field];
+      if (widget && nextValue != null) widget.value = nextValue;
     }
   } finally {
     node.__lmApplyingSamplingPreset = false;
@@ -375,8 +482,11 @@ export async function applySelectedPreset(node) {
 
     const values = {};
     const missing = [];
+    const shouldSyncTriggerWords = preset === "recommended" || Boolean(data.custom);
+    const resolvedTriggers = {};
     if (presetValues) {
       for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
+        if (field in TRIGGER_OUTPUTS) continue;
         const raw = presetValues[field];
         if (raw == null) continue;
         const widget = getWidgetByName(node, widgetName);
@@ -397,7 +507,26 @@ export async function applySelectedPreset(node) {
           status.push(`↪ ${aliasMessage(picked.alias, picked.value)}`);
         }
       }
+      if (shouldSyncTriggerWords) {
+        for (const [field] of Object.entries(TRIGGER_OUTPUTS)) {
+          const parsed = parseTriggerWords(presetValues[field]);
+          resolvedTriggers[field] = parsed;
+          values[field] = formatTriggerWords(parsed);
+        }
+      }
       setWidgetValues(node, values, { partial: true });
+    } else if (shouldSyncTriggerWords) {
+      for (const [field] of Object.entries(TRIGGER_OUTPUTS)) {
+        resolvedTriggers[field] = [];
+        values[field] = "";
+      }
+      setWidgetValues(node, values, { partial: true });
+    }
+    if (shouldSyncTriggerWords) {
+      for (const [field, outputName] of Object.entries(TRIGGER_OUTPUTS)) {
+        const groups = resolvedTriggers[field] || [];
+        syncConnectedTriggerWordToggles(node, outputName, groups, groups);
+      }
     }
     for (const item of missing) {
       status.push(`⚠ ${unavailableMessage(item.field, item.value, item.kept)}`);
@@ -691,10 +820,15 @@ async function handleSaveAction(node) {
 }
 
 function handleValueChange(node, field, value) {
+  if (field in TRIGGER_OUTPUTS) {
+    syncConnectedTriggerWordToggles(node, TRIGGER_OUTPUTS[field], value);
+  }
   const presetWidget = getWidgetByName(node, "preset");
   const preset = presetWidget?.value;
   if (preset === "recommended") {
-    scheduleOverrideSave(node, field, value);
+    const overrideValue =
+      field in TRIGGER_OUTPUTS ? parseTriggerWords(value) : value;
+    scheduleOverrideSave(node, field, overrideValue);
     return;
   }
   if (preset !== "manual") {
@@ -805,7 +939,24 @@ app.registerExtension({
         file_path: detail.file_path || "",
         model_name: detail.model_name || "",
       };
-      setWidgetValues(match.node, detail.values || {}, { partial: true });
+      const mirroredValues = detail.values || {};
+      setWidgetValues(match.node, mirroredValues, { partial: true });
+      if (Object.prototype.hasOwnProperty.call(mirroredValues, "positive_trigger_words")) {
+        syncConnectedTriggerWordToggles(
+          match.node,
+          "positive_trigger_words",
+          mirroredValues.positive_trigger_words,
+          detail.trigger_word_groups ?? null,
+        );
+      }
+      if (Object.prototype.hasOwnProperty.call(mirroredValues, "negative_trigger_words")) {
+        syncConnectedTriggerWordToggles(
+          match.node,
+          "negative_trigger_words",
+          mirroredValues.negative_trigger_words,
+          detail.negative_trigger_word_groups ?? null,
+        );
+      }
       const warnings = (detail.warnings || []).slice(-2);
       for (const warning of warnings) {
         console.warn(`LoRA Manager: ${warning}`);
@@ -830,6 +981,15 @@ app.registerExtension({
         const input = this.inputs?.[index];
         if (type === 1 && connected && input?.name === "model") {
           void applySelectedPreset(this);
+        }
+        const output = this.outputs?.[index];
+        if (
+          type === 2
+          && connected
+          && (output?.name === "positive_trigger_words" || output?.name === "negative_trigger_words")
+        ) {
+          const triggerValue = getWidgetByName(this, output.name)?.value || "";
+          syncConnectedTriggerWordToggles(this, output.name, triggerValue);
         }
         return result;
       };

@@ -4,9 +4,11 @@ import pytest
 
 from py.utils.models import CheckpointMetadata, LoraMetadata
 from py.utils.sampling_presets import (
+    format_trigger_words,
     infer_recommended_preset,
     map_sampler_name,
     merge_preset_values,
+    normalize_trigger_words,
     read_custom_preset,
     read_overrides,
     validate_custom_preset,
@@ -176,3 +178,81 @@ def test_merge_preset_values_lets_overrides_win_per_field():
         {"steps": 20, "cfg": 4.5, "sampler": "euler"},
         {"steps": 30, "scheduler": "beta"},
     ) == {"steps": 30, "cfg": 4.5, "sampler": "euler", "scheduler": "beta"}
+
+
+def test_trigger_words_inferred_without_affecting_status():
+    result = infer_recommended_preset(
+        [image(8, 1, "Euler", "normal")],
+        trained_words=["  masterpiece,  anime  ", "masterpiece, anime", "cinematic"],
+    )
+    assert result["status"] == "available"
+    assert result["values"]["trigger_words"] == ["masterpiece, anime", "cinematic"]
+
+    no_words = infer_recommended_preset([image(8, 1, "Euler", "normal")], trained_words=[])
+    assert no_words["status"] == "available"
+    assert "trigger_words" not in no_words["values"]
+
+
+def test_trigger_words_normalization_and_formatting():
+    assert normalize_trigger_words("foo   bar\nfoo bar\nbaz") == ["foo bar", "baz"]
+    assert normalize_trigger_words(["  a  b ", "", "a b", "c"]) == ["a b", "c"]
+    assert format_trigger_words(["a b", "c"]) == "a b, c"
+    assert format_trigger_words("  single   tag  ") == "single tag"
+    assert format_trigger_words(None) == ""
+
+    with pytest.raises(ValueError, match="trigger_words"):
+        normalize_trigger_words(123)
+    with pytest.raises(ValueError, match="trigger_words"):
+        normalize_trigger_words(["ok", True])
+    with pytest.raises(ValueError, match="exceed"):
+        normalize_trigger_words([f"word_{i}" for i in range(101)])
+
+
+def test_custom_preset_trigger_words_are_optional_and_omitted_when_empty():
+    base = {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "normal"}
+    assert "trigger_words" not in validate_custom_preset({**base, "trigger_words": []})
+    assert "trigger_words" not in validate_custom_preset({**base, "trigger_words": None})
+    assert validate_custom_preset({**base, "trigger_words": ["  foo ", "foo", "bar"]}) == {
+        **base,
+        "trigger_words": ["foo", "bar"],
+    }
+
+
+def test_overrides_distinguish_empty_list_from_none_for_trigger_words():
+    assert validate_overrides({"trigger_words": []}) == {"trigger_words": []}
+    assert validate_overrides({"trigger_words": None}) == {}
+    assert validate_overrides({"trigger_words": ["  tag1  ", "tag2"]}) == {
+        "trigger_words": ["tag1", "tag2"]
+    }
+    assert merge_preset_values(
+        {"steps": 8, "trigger_words": ["from_civitai"]},
+        {"trigger_words": []},
+    ) == {"steps": 8, "trigger_words": []}
+
+
+def test_negative_trigger_words_inferred_from_example_image_mode():
+    result = infer_recommended_preset([
+        {"meta": {"steps": 8, "cfgScale": 1, "sampler": "Euler", "scheduler": "normal", "negativePrompt": "low quality, blurry"}},
+        {"meta": {"steps": 8, "cfgScale": 1, "sampler": "Euler", "scheduler": "normal", "negativePrompt": "  low   quality, blurry "}},
+        {"meta": {"steps": 8, "cfgScale": 1, "sampler": "Euler", "scheduler": "normal", "negative_prompt": "bad hands"}},
+    ])
+    assert result["status"] == "available"
+    assert result["values"]["negative_trigger_words"] == ["low quality, blurry"]
+    assert result["field_sources"]["negative_trigger_words"] == {"votes": 2, "total": 3}
+
+    without_neg = infer_recommended_preset([image(8, 1, "Euler", "normal")])
+    assert "negative_trigger_words" not in without_neg["values"]
+    assert "negative_trigger_words" not in without_neg["field_sources"]
+
+
+def test_negative_trigger_words_custom_and_overrides():
+    base = {"steps": 8, "cfg": 1, "sampler": "euler", "scheduler": "normal"}
+    assert "negative_trigger_words" not in validate_custom_preset({**base, "negative_trigger_words": []})
+    assert validate_custom_preset({**base, "negative_trigger_words": ["  bad hands ", "bad hands", "blurry"]}) == {
+        **base,
+        "negative_trigger_words": ["bad hands", "blurry"],
+    }
+    assert validate_overrides({"negative_trigger_words": []}) == {"negative_trigger_words": []}
+    assert validate_overrides({"negative_trigger_words": None}) == {}
+    with pytest.raises(ValueError, match="negative_trigger_words"):
+        normalize_trigger_words(123, field_name="negative_trigger_words")

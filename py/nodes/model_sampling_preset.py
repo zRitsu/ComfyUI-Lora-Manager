@@ -6,6 +6,7 @@ import logging
 from typing import Any, Optional
 
 from ..services.sampling_preset_service import SamplingPresetService
+from ..utils.sampling_presets import format_trigger_words
 from ..utils.utils import get_checkpoint_info_absolute, model_patcher_to_name
 from .checkpoint_loader import CheckpointLoaderLM
 
@@ -17,10 +18,11 @@ class ModelSamplingPresetLM:
     NAME = "Model Sampling Preset (LoraManager)"
     CATEGORY = "Lora Manager/utils"
     DESCRIPTION = (
-        "Resolve steps, CFG, sampler and scheduler for a checkpoint or diffusion "
-        "model. Recommended and Custom are resolved again from the actual MODEL "
-        "at execution and mirrored back to the widgets. Manual uses the current "
-        "widget values without reading or writing presets."
+        "Resolve steps, CFG, sampler, scheduler, and positive/negative trigger "
+        "words for a checkpoint or diffusion model. Recommended and Custom are "
+        "resolved again from the actual MODEL at execution and mirrored back to "
+        "the widgets. Manual uses the current widget values without reading or "
+        "writing presets."
     )
 
     @classmethod
@@ -54,16 +56,51 @@ class ModelSamplingPresetLM:
                 "sampler_name": (comfy.samplers.KSampler.SAMPLERS, {"default": "euler"}),
                 "scheduler": (comfy.samplers.KSampler.SCHEDULERS, {"default": "normal"}),
             },
+            "optional": {
+                "positive_trigger_words": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "placeholder": "Positive trigger words...",
+                        "tooltip": (
+                            "Positive trigger words resolved from the model's sampling "
+                            "preset, or manually entered in Manual mode."
+                        ),
+                    },
+                ),
+                "negative_trigger_words": (
+                    "STRING",
+                    {
+                        "default": "",
+                        "multiline": True,
+                        "placeholder": "Negative trigger words...",
+                        "tooltip": (
+                            "Negative trigger words or prompt resolved from the model's "
+                            "sampling preset, or manually entered in Manual mode."
+                        ),
+                    },
+                ),
+            },
             "hidden": {"id": "UNIQUE_ID"},
         }
 
-    RETURN_TYPES = ("INT", "FLOAT", "*", "*")
-    RETURN_NAMES = ("steps", "cfg", "sampler_name", "scheduler")
+    RETURN_TYPES = ("INT", "FLOAT", "*", "*", "STRING", "STRING")
+    RETURN_NAMES = (
+        "steps",
+        "cfg",
+        "sampler_name",
+        "scheduler",
+        "positive_trigger_words",
+        "negative_trigger_words",
+    )
     OUTPUT_TOOLTIPS = (
         "Sampling steps for the current run.",
         "CFG scale for the current run.",
         "Sampler name for the current run.",
         "Scheduler for the current run.",
+        "Positive trigger words for the current run.",
+        "Negative trigger words for the current run.",
     )
     FUNCTION = "get_sampling_params"
 
@@ -75,11 +112,20 @@ class ModelSamplingPresetLM:
         cfg: float,
         sampler_name: str,
         scheduler: str,
+        positive_trigger_words: str = "",
+        negative_trigger_words: str = "",
         **kwargs: Any,
     ) -> Any:
         if preset in ("recommended", "custom"):
             return float("NaN")
-        return steps, float(cfg), sampler_name, scheduler
+        return (
+            steps,
+            float(cfg),
+            sampler_name,
+            scheduler,
+            positive_trigger_words,
+            negative_trigger_words,
+        )
 
     @staticmethod
     def _send_update(
@@ -90,21 +136,26 @@ class ModelSamplingPresetLM:
         file_path: str,
         values: dict[str, Any],
         warnings: list[str],
+        trigger_word_groups: Optional[list[str]] = None,
+        negative_trigger_word_groups: Optional[list[str]] = None,
     ) -> None:
         try:
             from server import PromptServer  # pyright: ignore[reportMissingImports]
 
-            PromptServer.instance.send_sync(
-                "lm_model_sampling_preset",
-                {
-                    "id": node_id,
-                    "preset": preset,
-                    "model_name": model_name,
-                    "file_path": file_path,
-                    "values": values,
-                    "warnings": warnings,
-                },
-            )
+            payload: dict[str, Any] = {
+                "id": node_id,
+                "preset": preset,
+                "model_name": model_name,
+                "file_path": file_path,
+                "values": values,
+                "warnings": warnings,
+            }
+            if trigger_word_groups is not None:
+                payload["trigger_word_groups"] = trigger_word_groups
+            if negative_trigger_word_groups is not None:
+                payload["negative_trigger_word_groups"] = negative_trigger_word_groups
+
+            PromptServer.instance.send_sync("lm_model_sampling_preset", payload)
         except Exception as exc:
             logger.debug("Unable to mirror sampling preset values to the UI: %s", exc)
 
@@ -145,16 +196,27 @@ class ModelSamplingPresetLM:
         cfg: float,
         sampler_name: str,
         scheduler: str,
+        positive_trigger_words: str = "",
+        negative_trigger_words: str = "",
         id: Optional[str] = None,
-    ) -> tuple[int, float, str, str]:
+    ) -> tuple[int, float, str, str, str, str]:
         fallback = {
             "steps": int(steps),
             "cfg": float(cfg),
             "sampler": sampler_name,
             "scheduler": scheduler,
+            "positive_trigger_words": positive_trigger_words or "",
+            "negative_trigger_words": negative_trigger_words or "",
         }
         if preset == "manual":
-            return steps, float(cfg), sampler_name, scheduler
+            return (
+                steps,
+                float(cfg),
+                sampler_name,
+                scheduler,
+                fallback["positive_trigger_words"],
+                fallback["negative_trigger_words"],
+            )
         if preset not in ("recommended", "custom"):
             raise ValueError(f"Unknown sampling preset: {preset}")
 
@@ -163,6 +225,9 @@ class ModelSamplingPresetLM:
         model_name = model_patcher_to_name(model) or ""
         file_path = ""
         selected: dict[str, Any] = {}
+        preset_resolved = False
+        resolved_positive_groups: Optional[list[str]] = None
+        resolved_negative_groups: Optional[list[str]] = None
         if not model_name:
             warnings.append("Could not recover the source model; using widget values")
         else:
@@ -185,8 +250,23 @@ class ModelSamplingPresetLM:
                         selected = response.get("custom") or {}
                         if not selected:
                             warnings.append("No custom preset; using widget values")
+                        else:
+                            preset_resolved = True
+                            resolved_positive_groups = list(
+                                selected.get("trigger_words") or []
+                            )
+                            resolved_negative_groups = list(
+                                selected.get("negative_trigger_words") or []
+                            )
                     else:
                         selected = response.get("recommended", {}).get("values") or {}
+                        preset_resolved = True
+                        resolved_positive_groups = list(
+                            selected.get("trigger_words") or []
+                        )
+                        resolved_negative_groups = list(
+                            selected.get("negative_trigger_words") or []
+                        )
                         if not selected:
                             warnings.append(
                                 "No example-image sampling metadata; using widget values"
@@ -198,6 +278,13 @@ class ModelSamplingPresetLM:
         for field in ("steps", "cfg", "sampler", "scheduler"):
             if selected.get(field) is not None:
                 values[field] = selected[field]
+        if preset_resolved:
+            values["positive_trigger_words"] = format_trigger_words(
+                resolved_positive_groups
+            )
+            values["negative_trigger_words"] = format_trigger_words(
+                resolved_negative_groups
+            )
 
         import comfy.samplers  # pyright: ignore[reportMissingImports]
 
@@ -219,6 +306,8 @@ class ModelSamplingPresetLM:
             float(values["cfg"]),
             values["sampler"],
             values["scheduler"],
+            values["positive_trigger_words"],
+            values["negative_trigger_words"],
         )
         self._send_update(
             id,
@@ -230,7 +319,11 @@ class ModelSamplingPresetLM:
                 "cfg": output[1],
                 "sampler_name": output[2],
                 "scheduler": output[3],
+                "positive_trigger_words": output[4],
+                "negative_trigger_words": output[5],
             },
             warnings=warnings,
+            trigger_word_groups=resolved_positive_groups,
+            negative_trigger_word_groups=resolved_negative_groups,
         )
         return output
