@@ -8,6 +8,13 @@ from py.services.sampling_preset_service import SamplingPresetService
 
 
 @pytest.fixture(autouse=True)
+def reset_last_mirrored():
+    ModelSamplingPresetLM._last_mirrored.clear()
+    yield
+    ModelSamplingPresetLM._last_mirrored.clear()
+
+
+@pytest.fixture(autouse=True)
 def samplers(monkeypatch):
     module = types.ModuleType("comfy.samplers")
     module.KSampler = types.SimpleNamespace(
@@ -129,8 +136,8 @@ def test_partial_and_unsupported_values_fall_back_per_field(dynamic_model, monke
     monkeypatch.setattr(ModelSamplingPresetLM, "_send_update", staticmethod(lambda *args, **kwargs: None))
 
     assert ModelSamplingPresetLM().get_sampling_params(
-        object(), "recommended", 20, 7.0, "euler", "normal", "stale", "stale neg", id="7"
-    ) == (8, 7.0, "euler", "normal", "", "")
+        object(), "recommended", 20, 7.0, "euler", "normal", "user pos", "user neg", id="7"
+    ) == (8, 7.0, "euler", "normal", "user pos", "user neg")
 
 
 def test_dynamic_preset_declares_execution_invalidation():
@@ -196,13 +203,86 @@ def test_uninstalled_widget_values_fall_back_to_the_first_installed(dynamic_mode
     )
 
     result = ModelSamplingPresetLM().get_sampling_params(
-        object(), "recommended", 20, 7.0, "bogus_widget_sampler", "bogus_scheduler", "stale", "stale neg", id="7"
+        object(), "recommended", 20, 7.0, "bogus_widget_sampler", "bogus_scheduler", "user pos", "user neg", id="7"
     )
 
-    assert result == (8, 7.0, "euler", "normal", "", "")
+    assert result == (8, 7.0, "euler", "normal", "user pos", "user neg")
     warnings = events[0][1]["warnings"]
     assert any("Sampler" in warning and "not installed" in warning for warning in warnings)
     assert any("Scheduler" in warning and "not installed" in warning for warning in warnings)
+
+
+def test_explicit_empty_trigger_override_clears_widget(dynamic_model, monkeypatch):
+    async def cleared_presets(file_path, **kwargs):
+        return {
+            "recommended": {
+                "values": {
+                    "steps": 8,
+                    "trigger_words": [],
+                    "negative_trigger_words": [],
+                }
+            },
+            "custom": None,
+        }
+
+    monkeypatch.setattr(SamplingPresetService, "get_presets_for_file", cleared_presets)
+    monkeypatch.setattr(ModelSamplingPresetLM, "_send_update", staticmethod(lambda *args, **kwargs: None))
+
+    assert ModelSamplingPresetLM().get_sampling_params(
+        object(), "recommended", 20, 7.0, "euler", "normal", "user pos", "user neg", id="7"
+    ) == (8, 7.0, "euler", "normal", "", "")
+
+
+def test_switching_to_model_without_trigger_words_clears_stale_mirrored_values(monkeypatch):
+    events = []
+    monkeypatch.setattr(
+        ModelSamplingPresetLM,
+        "_send_update",
+        staticmethod(lambda node_id, **payload: events.append((node_id, payload))),
+    )
+    current = {"name": "a.safetensors", "path": "/models/a.safetensors"}
+    monkeypatch.setattr(
+        "py.nodes.model_sampling_preset.model_patcher_to_name",
+        lambda _: current["name"],
+    )
+    monkeypatch.setattr(
+        "py.nodes.model_sampling_preset.get_checkpoint_info_absolute",
+        lambda _: (current["path"], {"sub_type": "checkpoint"}),
+    )
+
+    async def model_a(file_path, **kwargs):
+        return {
+            "recommended": {
+                "values": {
+                    "steps": 8,
+                    "trigger_words": ["from_model_a"],
+                    "negative_trigger_words": ["neg_from_a"],
+                }
+            },
+            "custom": None,
+        }
+
+    monkeypatch.setattr(SamplingPresetService, "get_presets_for_file", model_a)
+    first = ModelSamplingPresetLM().get_sampling_params(
+        object(), "recommended", 20, 7.0, "euler", "normal", "", "", id="7"
+    )
+    assert first == (8, 7.0, "euler", "normal", "from_model_a", "neg_from_a")
+
+    current["name"] = "b.safetensors"
+    current["path"] = "/models/b.safetensors"
+    monkeypatch.setattr(SamplingPresetService, "get_presets_for_file", incomplete_presets)
+    second = ModelSamplingPresetLM().get_sampling_params(
+        object(), "recommended", 20, 7.0, "euler", "normal", "from_model_a", "neg_from_a", id="7"
+    )
+    assert second == (8, 7.0, "euler", "normal", "", "")
+    assert events[-1][1]["trigger_word_groups"] == []
+    assert events[-1][1]["negative_trigger_word_groups"] == []
+
+    # User-edited prompt on model B is preserved on subsequent run
+    third = ModelSamplingPresetLM().get_sampling_params(
+        object(), "recommended", 20, 7.0, "euler", "normal", "my edited prompt", "my neg", id="7"
+    )
+    assert third == (8, 7.0, "euler", "normal", "my edited prompt", "my neg")
 
 
 async def alias_presets(file_path, **kwargs):

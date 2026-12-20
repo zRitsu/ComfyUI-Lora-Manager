@@ -17,6 +17,7 @@ logger = logging.getLogger(__name__)
 class ModelSamplingPresetLM:
     NAME = "Model Sampling Preset (LoraManager)"
     CATEGORY = "Lora Manager/utils"
+    _last_mirrored: dict[str, tuple[str, str, str, str]] = {}
     DESCRIPTION = (
         "Resolve steps, CFG, sampler, scheduler, and positive/negative trigger "
         "words for a checkpoint or diffusion model. Recommended and Custom are "
@@ -228,6 +229,7 @@ class ModelSamplingPresetLM:
         preset_resolved = False
         resolved_positive_groups: Optional[list[str]] = None
         resolved_negative_groups: Optional[list[str]] = None
+        prior = self._last_mirrored.get(str(id)) if id is not None else None
         if not model_name:
             warnings.append("Could not recover the source model; using widget values")
         else:
@@ -252,21 +254,9 @@ class ModelSamplingPresetLM:
                             warnings.append("No custom preset; using widget values")
                         else:
                             preset_resolved = True
-                            resolved_positive_groups = list(
-                                selected.get("trigger_words") or []
-                            )
-                            resolved_negative_groups = list(
-                                selected.get("negative_trigger_words") or []
-                            )
                     else:
                         selected = response.get("recommended", {}).get("values") or {}
                         preset_resolved = True
-                        resolved_positive_groups = list(
-                            selected.get("trigger_words") or []
-                        )
-                        resolved_negative_groups = list(
-                            selected.get("negative_trigger_words") or []
-                        )
                         if not selected:
                             warnings.append(
                                 "No example-image sampling metadata; using widget values"
@@ -279,12 +269,34 @@ class ModelSamplingPresetLM:
             if selected.get(field) is not None:
                 values[field] = selected[field]
         if preset_resolved:
-            values["positive_trigger_words"] = format_trigger_words(
-                resolved_positive_groups
+            trigger_map = (
+                ("trigger_words", "positive_trigger_words"),
+                ("negative_trigger_words", "negative_trigger_words"),
             )
-            values["negative_trigger_words"] = format_trigger_words(
-                resolved_negative_groups
-            )
+            for preset_key, widget_key in trigger_map:
+                if selected.get(preset_key) is not None:
+                    groups: Optional[list[str]] = list(selected[preset_key])
+                    values[widget_key] = format_trigger_words(groups)
+                else:
+                    prior_value = (
+                        prior[2]
+                        if widget_key == "positive_trigger_words"
+                        else prior[3]
+                    ) if prior is not None else None
+                    if (
+                        prior is not None
+                        and (prior[0], prior[1]) != (file_path, preset)
+                        and fallback[widget_key] == prior_value
+                    ):
+                        values[widget_key] = ""
+                        groups = []
+                    else:
+                        values[widget_key] = fallback[widget_key]
+                        groups = None
+                if widget_key == "positive_trigger_words":
+                    resolved_positive_groups = groups
+                else:
+                    resolved_negative_groups = groups
 
         import comfy.samplers  # pyright: ignore[reportMissingImports]
 
@@ -309,6 +321,8 @@ class ModelSamplingPresetLM:
             values["positive_trigger_words"],
             values["negative_trigger_words"],
         )
+        if id is not None and file_path:
+            self._last_mirrored[str(id)] = (file_path, preset, output[4], output[5])
         self._send_update(
             id,
             preset=preset,

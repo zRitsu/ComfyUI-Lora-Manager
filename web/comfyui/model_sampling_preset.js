@@ -237,14 +237,21 @@ function resolveInstalledValue(widget, candidate, { allowAlias = false } = {}) {
   return { value: null, alias: "", missing: candidate };
 }
 
-function setWidgetValues(node, values, { partial = false } = {}) {
+function setWidgetValues(node, values, { partial = false, skipFields = null } = {}) {
   node.__lmApplyingSamplingPreset = true;
   try {
     for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
+      if (skipFields?.has(field)) continue;
       const nextValue = values?.[field] ?? values?.[widgetName];
       if (partial && nextValue == null) continue;
       const widget = getWidgetByName(node, widgetName);
-      if (widget && nextValue != null) widget.value = nextValue;
+      if (widget && nextValue != null) {
+        widget.value = nextValue;
+        widget.__lmLastHandledValue = nextValue;
+        if (widget.inputEl && widget.inputEl.value !== String(nextValue)) {
+          widget.inputEl.value = String(nextValue);
+        }
+      }
     }
   } finally {
     node.__lmApplyingSamplingPreset = false;
@@ -482,7 +489,14 @@ export async function applySelectedPreset(node) {
 
     const values = {};
     const missing = [];
-    const shouldSyncTriggerWords = preset === "recommended" || Boolean(data.custom);
+    const prevModel = node.__lmLastAppliedModel ?? "";
+    const prevPreset = node.__lmLastAppliedPreset ?? "";
+    const prevMirrored = node.__lmLastMirroredTriggers || {};
+    const nextMirrored = { ...prevMirrored };
+    const modelOrPresetChanged = Boolean(
+      prevModel && (prevModel !== modelName || prevPreset !== preset),
+    );
+    const hasCustomPreset = preset === "custom" && Boolean(data.custom);
     const resolvedTriggers = {};
     if (presetValues) {
       for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
@@ -507,27 +521,38 @@ export async function applySelectedPreset(node) {
           status.push(`↪ ${aliasMessage(picked.alias, picked.value)}`);
         }
       }
-      if (shouldSyncTriggerWords) {
-        for (const [field] of Object.entries(TRIGGER_OUTPUTS)) {
+    }
+    if (preset === "recommended" || hasCustomPreset) {
+      for (const [field, outputName] of Object.entries(TRIGGER_OUTPUTS)) {
+        if (presetValues?.[field] != null) {
           const parsed = parseTriggerWords(presetValues[field]);
+          const formatted = formatTriggerWords(parsed);
           resolvedTriggers[field] = parsed;
-          values[field] = formatTriggerWords(parsed);
+          values[field] = formatted;
+          nextMirrored[outputName] = formatted;
+        } else {
+          const currentText = getWidgetByName(node, outputName)?.value ?? "";
+          const wasMirrored =
+            Object.prototype.hasOwnProperty.call(prevMirrored, outputName)
+            && currentText === prevMirrored[outputName];
+          if (hasCustomPreset || (modelOrPresetChanged && wasMirrored)) {
+            resolvedTriggers[field] = [];
+            values[field] = "";
+            nextMirrored[outputName] = "";
+          }
         }
       }
-      setWidgetValues(node, values, { partial: true });
-    } else if (shouldSyncTriggerWords) {
-      for (const [field] of Object.entries(TRIGGER_OUTPUTS)) {
-        resolvedTriggers[field] = [];
-        values[field] = "";
-      }
-      setWidgetValues(node, values, { partial: true });
     }
-    if (shouldSyncTriggerWords) {
-      for (const [field, outputName] of Object.entries(TRIGGER_OUTPUTS)) {
-        const groups = resolvedTriggers[field] || [];
+    setWidgetValues(node, values, { partial: true });
+    for (const [field, outputName] of Object.entries(TRIGGER_OUTPUTS)) {
+      if (Object.prototype.hasOwnProperty.call(resolvedTriggers, field)) {
+        const groups = resolvedTriggers[field];
         syncConnectedTriggerWordToggles(node, outputName, groups, groups);
       }
     }
+    node.__lmLastAppliedModel = modelName;
+    node.__lmLastAppliedPreset = preset;
+    node.__lmLastMirroredTriggers = nextMirrored;
     for (const item of missing) {
       status.push(`⚠ ${unavailableMessage(item.field, item.value, item.kept)}`);
     }
@@ -739,6 +764,7 @@ async function restoreRecommended(node) {
 }
 
 async function saveOverride(node, changes, identity, generation) {
+  node.__lmSamplingOverrideInFlight = (node.__lmSamplingOverrideInFlight || 0) + 1;
   try {
     const response = await api.fetchApi(OVERRIDES_URL, {
       method: "PUT",
@@ -775,6 +801,25 @@ async function saveOverride(node, changes, identity, generation) {
     // The edit could not be stored; fall back to what the preset still says.
     await applySelectedPreset(node);
     flashActionButton(node, t("samplingPreset.updateFailed", "Update Failed"), 2500);
+  } finally {
+    node.__lmSamplingOverrideInFlight = Math.max(
+      0,
+      (node.__lmSamplingOverrideInFlight || 1) - 1,
+    );
+  }
+}
+
+function flushPendingOverrides(node) {
+  if (!node.__lmSamplingOverrideTimer) return;
+  clearTimeout(node.__lmSamplingOverrideTimer);
+  node.__lmSamplingOverrideTimer = null;
+  const changes = node.__lmSamplingPendingOverrides || {};
+  const identity = node.__lmSamplingPendingIdentity;
+  const generation = node.__lmSamplingOverrideGeneration;
+  node.__lmSamplingPendingOverrides = {};
+  node.__lmSamplingPendingIdentity = null;
+  if (identity && Object.keys(changes).length) {
+    void saveOverride(node, changes, identity, generation);
   }
 }
 
@@ -797,6 +842,7 @@ function scheduleOverrideSave(node, field, value) {
     ...(node.__lmSamplingPendingOverrides || {}),
     [field]: value,
   };
+  node.__lmSamplingPendingIdentity = identity;
   clearTimeout(node.__lmSamplingOverrideTimer);
   const generation = (node.__lmSamplingOverrideGeneration || 0) + 1;
   node.__lmSamplingOverrideGeneration = generation;
@@ -804,6 +850,7 @@ function scheduleOverrideSave(node, field, value) {
     node.__lmSamplingOverrideTimer = null;
     const changes = node.__lmSamplingPendingOverrides || {};
     node.__lmSamplingPendingOverrides = {};
+    node.__lmSamplingPendingIdentity = null;
     if (Object.keys(changes).length) {
       void saveOverride(node, changes, identity, generation);
     }
@@ -854,6 +901,42 @@ function setupSamplingNode(node) {
     return result;
   };
 
+  const inputCleanups = [];
+  node.__lmSamplingInputCleanups = inputCleanups;
+
+  const attachInputListeners = (widget, field) => {
+    const inputEl = widget?.inputEl;
+    if (!inputEl || widget.__lmInputListenersBound || typeof inputEl.addEventListener !== "function") {
+      return;
+    }
+    widget.__lmInputListenersBound = true;
+    const onInput = () => {
+      if (node.__lmApplyingSamplingPreset) return;
+      const nextValue = inputEl.value;
+      widget.value = nextValue;
+      if (widget.__lmLastHandledValue === nextValue) return;
+      widget.__lmLastHandledValue = nextValue;
+      handleValueChange(node, field, nextValue);
+    };
+    const onChange = () => {
+      onInput();
+      flushPendingOverrides(node);
+    };
+    const onBlur = () => {
+      onInput();
+      flushPendingOverrides(node);
+    };
+    inputEl.addEventListener("input", onInput);
+    inputEl.addEventListener("change", onChange);
+    inputEl.addEventListener("blur", onBlur);
+    inputCleanups.push(() => {
+      inputEl.removeEventListener("input", onInput);
+      inputEl.removeEventListener("change", onChange);
+      inputEl.removeEventListener("blur", onBlur);
+      widget.__lmInputListenersBound = false;
+    });
+  };
+
   for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
     const widget = getWidgetByName(node, widgetName);
     if (!widget) continue;
@@ -861,10 +944,21 @@ function setupSamplingNode(node) {
     widget.callback = function (value, ...args) {
       const result = originalCallback?.call(this, value, ...args);
       if (!node.__lmApplyingSamplingPreset) {
+        widget.__lmLastHandledValue = value;
         handleValueChange(node, field, value);
       }
       return result;
     };
+    if (field in TRIGGER_OUTPUTS) {
+      attachInputListeners(widget, field);
+    }
+  }
+  if (typeof requestAnimationFrame === "function") {
+    requestAnimationFrame(() => {
+      for (const [field, widgetName] of Object.entries(TRIGGER_OUTPUTS)) {
+        attachInputListeners(getWidgetByName(node, widgetName), field);
+      }
+    });
   }
 
   const saveButton = node.addWidget(
@@ -918,6 +1012,11 @@ function setupSamplingNode(node) {
     clearTimeout(node.__lmSamplingSaveResetTimer);
     clearTimeout(node.__lmSamplingStatusTimer);
     clearTimeout(node.__lmSamplingOverrideTimer);
+    node.__lmSamplingPendingIdentity = null;
+    for (const cleanup of node.__lmSamplingInputCleanups || []) {
+      cleanup();
+    }
+    node.__lmSamplingInputCleanups = [];
     node.__lmSamplingSaveOperation = (node.__lmSamplingSaveOperation || 0) + 1;
     return onRemoved?.apply(this, arguments);
   };
@@ -940,8 +1039,26 @@ app.registerExtension({
         model_name: detail.model_name || "",
       };
       const mirroredValues = detail.values || {};
-      setWidgetValues(match.node, mirroredValues, { partial: true });
-      if (Object.prototype.hasOwnProperty.call(mirroredValues, "positive_trigger_words")) {
+      const pending = match.node.__lmSamplingPendingOverrides || {};
+      const inFlight = (match.node.__lmSamplingOverrideInFlight || 0) > 0;
+      const skipFields = new Set();
+      for (const [field, widgetName] of Object.entries(VALUE_WIDGETS)) {
+        const widget = getWidgetByName(match.node, widgetName);
+        if (
+          Object.prototype.hasOwnProperty.call(pending, field)
+          || (inFlight && field in TRIGGER_OUTPUTS)
+          || (widget?.inputEl && typeof document !== "undefined" && document.activeElement === widget.inputEl)
+        ) {
+          skipFields.add(field);
+        }
+      }
+      setWidgetValues(match.node, mirroredValues, { partial: true, skipFields });
+      const mirroredTriggers = { ...(match.node.__lmLastMirroredTriggers || {}) };
+      if (
+        !skipFields.has("trigger_words")
+        && Object.prototype.hasOwnProperty.call(mirroredValues, "positive_trigger_words")
+      ) {
+        mirroredTriggers.positive_trigger_words = mirroredValues.positive_trigger_words;
         syncConnectedTriggerWordToggles(
           match.node,
           "positive_trigger_words",
@@ -949,7 +1066,11 @@ app.registerExtension({
           detail.trigger_word_groups ?? null,
         );
       }
-      if (Object.prototype.hasOwnProperty.call(mirroredValues, "negative_trigger_words")) {
+      if (
+        !skipFields.has("negative_trigger_words")
+        && Object.prototype.hasOwnProperty.call(mirroredValues, "negative_trigger_words")
+      ) {
+        mirroredTriggers.negative_trigger_words = mirroredValues.negative_trigger_words;
         syncConnectedTriggerWordToggles(
           match.node,
           "negative_trigger_words",
@@ -957,6 +1078,9 @@ app.registerExtension({
           detail.negative_trigger_word_groups ?? null,
         );
       }
+      match.node.__lmLastMirroredTriggers = mirroredTriggers;
+      if (detail.model_name) match.node.__lmLastAppliedModel = detail.model_name;
+      if (detail.preset) match.node.__lmLastAppliedPreset = detail.preset;
       const warnings = (detail.warnings || []).slice(-2);
       for (const warning of warnings) {
         console.warn(`LoRA Manager: ${warning}`);

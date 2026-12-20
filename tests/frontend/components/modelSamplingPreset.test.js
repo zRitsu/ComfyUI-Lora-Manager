@@ -435,7 +435,9 @@ describe('model sampling preset frontend', () => {
       groups: ['low quality', 'blurry'],
     });
 
-    // Switching to a model with no trigger words clears both widgets and toggles
+    // Switching to a model with no trigger words clears previously mirrored values
+    const { loader } = { loader: sampling.graph.getNodeById(1) };
+    loader.widgets.find((item) => item.name === 'ckpt_name').value = 'folder/model_b.safetensors';
     api.fetchApi.mockResolvedValueOnce({
       ok: true,
       json: async () => ({
@@ -451,6 +453,89 @@ describe('model sampling preset frontend', () => {
     expect(api.dispatchEvent.mock.calls[2][0].detail.message).toBe('');
     expect(api.dispatchEvent.mock.calls[3][0].detail.message).toBe('');
     sampling.onRemoved();
+  });
+
+  it('preserves user-entered trigger words when initial model has no trigger metadata', async () => {
+    const { sampling } = makeGraph();
+    sampling.widgets.find((item) => item.name === 'positive_trigger_words').value = 'my prompt';
+    sampling.widgets.find((item) => item.name === 'negative_trigger_words').value = 'my neg';
+    api.fetchApi.mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({
+        success: true,
+        recommended: { values: { steps: 12 }, overrides: {} },
+        custom: null,
+      }),
+    });
+
+    await applySelectedPreset(sampling);
+    expect(sampling.widgets.find((item) => item.name === 'positive_trigger_words').value).toBe('my prompt');
+    expect(sampling.widgets.find((item) => item.name === 'negative_trigger_words').value).toBe('my neg');
+  });
+
+  it('hooks multiline inputEl events, flushes overrides on blur, and protects pending edits from mirror events', async () => {
+    vi.useFakeTimers();
+    const { sampling } = makeGraph();
+    const listeners = {};
+    const inputEl = {
+      value: '',
+      addEventListener: vi.fn((name, fn) => { listeners[name] = fn; }),
+      removeEventListener: vi.fn(),
+    };
+    const posWidget = sampling.widgets.find((item) => item.name === 'positive_trigger_words');
+    posWidget.inputEl = inputEl;
+
+    function NodeType() {}
+    extension.beforeRegisterNodeDef(NodeType, { name: sampling.comfyClass });
+    NodeType.prototype.onNodeCreated.call(sampling);
+    extension.setup();
+    const wsListener = api.addEventListener.mock.calls.find(
+      ([name]) => name === 'lm_model_sampling_preset',
+    )[1];
+
+    // User types into textarea; pending override protects against stale WS mirror
+    inputEl.value = 'typed trigger';
+    listeners.input();
+    wsListener({
+      detail: {
+        id: 2,
+        preset: 'recommended',
+        model_name: 'folder/model.safetensors',
+        values: { steps: 8, positive_trigger_words: '' },
+      },
+    });
+    expect(posWidget.value).toBe('typed trigger');
+    expect(inputEl.value).toBe('typed trigger');
+    expect(sampling.widgets.find((item) => item.name === 'steps').value).toBe(8);
+
+    // Blur flushes override immediately without waiting 600ms
+    api.fetchApi.mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        success: true,
+        recommended: { overrides: { trigger_words: ['typed trigger'] } },
+        custom: null,
+      }),
+    });
+    listeners.blur();
+    await Promise.resolve();
+    expect(api.fetchApi).toHaveBeenCalledTimes(1);
+    const [url, opts] = api.fetchApi.mock.calls[0];
+    expect(url).toBe('/api/lm/checkpoints/sampling-presets/overrides');
+    expect(JSON.parse(opts.body)).toEqual({
+      name: 'folder/model.safetensors',
+      overrides: { trigger_words: ['typed trigger'] },
+    });
+
+    // In custom mode, typing switches to manual so edits are kept
+    sampling.widgets.find((item) => item.name === 'preset').value = 'custom';
+    inputEl.value = 'custom draft';
+    listeners.input();
+    expect(sampling.widgets.find((item) => item.name === 'preset').value).toBe('manual');
+
+    sampling.onRemoved();
+    expect(inputEl.removeEventListener).toHaveBeenCalledTimes(3);
+    vi.useRealTimers();
   });
 
   it('saves positive and negative trigger word overrides (including clearing to []) and custom preset', async () => {
