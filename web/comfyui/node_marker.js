@@ -28,6 +28,14 @@ const SEND_ROLES = {
     label: "Send Prompt Target",
     emoji: "\uD83D\uDCDD",
   },
+  send_positive_prompt: {
+    label: "Send Positive Prompt Target",
+    emoji: "\uD83D\uDFE2",
+  },
+  send_negative_prompt: {
+    label: "Send Negative Prompt Target",
+    emoji: "\uD83D\uDD34",
+  },
   send_gen_params: {
     label: "Send Gen Params Target",
     emoji: "\uD83D\uDD27",
@@ -111,7 +119,7 @@ function clearMarker(node) {
   // Restore original title: prefer stripping emoji from current title
   // (captures user renames after marking), fall back to saved original.
   const cleaned = node.title?.replace(
-    /^(\u2709\uFE0F?|\u2699\uFE0F?|\uD83D\uDCDD|\uD83C\uDF9B\uFE0F?|\uD83D\uDD27|\uD83D\uDDBC\uFE0F?|\uD83D\uDCA1)\s*/,
+    /^(\u2709\uFE0F?|\u2699\uFE0F?|\uD83D\uDCDD|\uD83D\uDFE2|\uD83D\uDD34|\uD83C\uDF9B\uFE0F?|\uD83D\uDD27|\uD83D\uDDBC\uFE0F?|\uD83D\uDCA1)\s*/,
     ''
   );
   if (cleaned && cleaned !== node.title) {

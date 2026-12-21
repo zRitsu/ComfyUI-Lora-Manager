@@ -769,6 +769,407 @@ describe('UI helper DOM utilities', () => {
     }
   });
 
+  it('prioritizes send_positive_prompt on Text (Multiline) over other nodes', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 4,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'CLIP Text Encode',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: null,
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Generic Target',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_prompt_target',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:3': {
+            id: 3,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Neg Multiline',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_negative_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:4': {
+            id: 4,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Pos Multiline',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_positive_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendPromptToWorkflow } = await import(UI_HELPERS_MODULE);
+    const result = await sendPromptToWorkflow('a cat', { promptType: 'positive' });
+
+    expect(result).toBe(true);
+    const sendCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/lm/update-node-widget');
+    expect(sendCalls).toHaveLength(1);
+    expect(JSON.parse(sendCalls[0][1].body).node_ids).toEqual([{ node_id: 4, graph_id: 'root' }]);
+  });
+
+  it('prioritizes meta_positive_prompt over send_prompt_target and unmarked CLIPTextEncode', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 3,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'CLIP Text Encode',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: null,
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Generic Target',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_prompt_target',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:3': {
+            id: 3,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Meta Pos Multiline',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'meta_positive_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendPromptToWorkflow } = await import(UI_HELPERS_MODULE);
+    await sendPromptToWorkflow('a cat', { promptType: 'positive' });
+
+    const sendCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/lm/update-node-widget');
+    expect(sendCalls).toHaveLength(1);
+    expect(JSON.parse(sendCalls[0][1].body).node_ids).toEqual([{ node_id: 3, graph_id: 'root' }]);
+  });
+
+  it('prioritizes send_prompt_target over unmarked CLIPTextEncode', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 2,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'CLIP Text Encode',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: null,
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Generic Target',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_prompt_target',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendPromptToWorkflow } = await import(UI_HELPERS_MODULE);
+    await sendPromptToWorkflow('a cat', { promptType: 'positive' });
+
+    const sendCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/lm/update-node-widget');
+    expect(sendCalls).toHaveLength(1);
+    expect(JSON.parse(sendCalls[0][1].body).node_ids).toEqual([{ node_id: 2, graph_id: 'root' }]);
+  });
+
+  it('excludes negative-marked CLIPTextEncode nodes when falling back for positive prompt', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 3,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Positive CLIP',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: null,
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Negative CLIP',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: 'send_negative_prompt',
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:3': {
+            id: 3,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Meta Negative CLIP',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: 'meta_negative_prompt',
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendPromptToWorkflow } = await import(UI_HELPERS_MODULE);
+    await sendPromptToWorkflow('a cat', { promptType: 'positive' });
+
+    const sendCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/lm/update-node-widget');
+    expect(sendCalls).toHaveLength(1);
+    expect(JSON.parse(sendCalls[0][1].body).node_ids).toEqual([{ node_id: 1, graph_id: 'root' }]);
+  });
+
+  it('sends negative prompt to send_negative_prompt or meta_negative_prompt and ignores positive markers', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 3,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Pos Multiline',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_positive_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Meta Neg Multiline',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'meta_negative_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:3': {
+            id: 3,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'CLIP Text Encode',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: null,
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendPromptToWorkflow } = await import(UI_HELPERS_MODULE);
+    await sendPromptToWorkflow('blurry', { promptType: 'negative', actionTypeText: 'Negative Prompt' });
+
+    const sendCalls = global.fetch.mock.calls.filter(([url]) => url === '/api/lm/update-node-widget');
+    expect(sendCalls).toHaveLength(1);
+    expect(JSON.parse(sendCalls[0][1].body).node_ids).toEqual([{ node_id: 2, graph_id: 'root' }]);
+
+    // Now test send_negative_prompt beats meta_negative_prompt
+    registryResponse.data.nodes['root:4'] = {
+      id: 4,
+      graph_id: 'root',
+      graph_name: null,
+      title: 'Send Neg Multiline',
+      type: 'PrimitiveStringMultiline',
+      mode: 0,
+      marker_role: 'send_negative_prompt',
+      capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+    };
+    global.fetch.mockClear();
+    await sendPromptToWorkflow('blurry', { promptType: 'negative', actionTypeText: 'Negative Prompt' });
+
+    const sendCalls2 = global.fetch.mock.calls.filter(([url]) => url === '/api/lm/update-node-widget');
+    expect(sendCalls2).toHaveLength(1);
+    expect(JSON.parse(sendCalls2[0][1].body).node_ids).toEqual([{ node_id: 4, graph_id: 'root' }]);
+  });
+
+  it('does not send negative prompt to positive-marked CLIPTextEncode nodes', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 2,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Pos CLIP',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: 'send_positive_prompt',
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Meta Pos CLIP',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: 'meta_positive_prompt',
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendPromptToWorkflow } = await import(UI_HELPERS_MODULE);
+    const result = await sendPromptToWorkflow('blurry', { promptType: 'negative' });
+
+    expect(result).toBe(false);
+  });
+
+  it('prioritizes marked Text (Multiline) nodes over unmarked CLIPTextEncode for embeddings', async () => {
+    const registryResponse = {
+      success: true,
+      data: {
+        node_count: 5,
+        nodes: {
+          'root:1': {
+            id: 1,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'CLIP Text Encode',
+            type: 'CLIPTextEncode',
+            mode: 0,
+            marker_role: null,
+            capabilities: { has_text_widget: true, text_widget_connected: false, widget_names: ['text'] },
+          },
+          'root:2': {
+            id: 2,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Send Pos',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_positive_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:3': {
+            id: 3,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Send Neg',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'send_negative_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:4': {
+            id: 4,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Meta Pos',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'meta_positive_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+          'root:5': {
+            id: 5,
+            graph_id: 'root',
+            graph_name: null,
+            title: 'Meta Neg',
+            type: 'PrimitiveStringMultiline',
+            mode: 0,
+            marker_role: 'meta_negative_prompt',
+            capabilities: { has_text_widget: false, text_widget_connected: false, widget_names: ['value'] },
+          },
+        },
+      },
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      json: async () => registryResponse,
+    });
+
+    document.body.innerHTML = '<div id="nodeSelector"></div>';
+    const { sendEmbeddingToWorkflow } = await import(UI_HELPERS_MODULE);
+    const result = await sendEmbeddingToWorkflow('embedding:test');
+
+    expect(result).toBe(true);
+    const nodeLabels = Array.from(
+      document.querySelectorAll('#nodeSelector .node-item[data-node-id] span')
+    ).map((span) => span.textContent.trim());
+
+    expect(nodeLabels).toEqual(['#2 Send Pos', '#3 Send Neg', '#4 Meta Pos', '#5 Meta Neg']);
+  });
+
   it('opens Civitai links using the preferred host and registers the first-use banner once', async () => {
     const openSpy = vi.fn();
     globalThis.window.open = openSpy;

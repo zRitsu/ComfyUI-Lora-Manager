@@ -209,6 +209,8 @@
         "meta_primary_sampler": "Мета-подсказки: основной сэмплер",
         "send_gen_params": "Цель отправки параметров генерации",
         "send_image_target": "Цель отправки изображения",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "Цель отправки промпта"
       }
     },

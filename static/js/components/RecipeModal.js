@@ -1843,7 +1843,9 @@ class RecipeModal {
                     showToast('toast.recipes.noPromptToSend', {}, 'warning');
                     return;
                 }
-                sendPromptToWorkflow(promptText);
+                sendPromptToWorkflow(promptText, {
+                    promptType: 'positive',
+                });
             });
         }
 
@@ -1859,6 +1861,7 @@ class RecipeModal {
                 }
                 sendPromptToWorkflow(negativePromptText, {
                     actionTypeText: 'Negative Prompt',
+                    promptType: 'negative',
                 });
             });
         }

@@ -209,6 +209,8 @@
         "meta_primary_sampler": "Pistas de metadatos: muestreador principal",
         "send_gen_params": "Destino de envío de parámetros de generación",
         "send_image_target": "Destino de envío de imagen",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "Destino de envío de prompt"
       }
     },

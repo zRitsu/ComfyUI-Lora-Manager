@@ -209,6 +209,8 @@
         "meta_primary_sampler": "Indices de métadonnées : Échantillonneur principal",
         "send_gen_params": "Cible d'envoi des paramètres de génération",
         "send_image_target": "Cible d'envoi d'image",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "Cible d'envoi du prompt"
       }
     },

@@ -209,6 +209,8 @@
         "meta_primary_sampler": "Metadaten-Hinweise: Primärer Sampler",
         "send_gen_params": "Generierungsparameter-Ziel festlegen",
         "send_image_target": "Bild-Ziel festlegen",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "Prompt-Ziel festlegen"
       }
     },

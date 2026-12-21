@@ -209,6 +209,8 @@
         "meta_primary_sampler": "Meta hints: Primary Sampler",
         "send_gen_params": "Send Gen Params Target",
         "send_image_target": "Send Image Target",
+        "send_negative_prompt": "Send Negative Prompt Target",
+        "send_positive_prompt": "Send Positive Prompt Target",
         "send_prompt_target": "Send Prompt Target"
       }
     },

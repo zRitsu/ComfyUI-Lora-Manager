@@ -209,6 +209,8 @@
         "meta_primary_sampler": "メタヒント：メインサンプラー",
         "send_gen_params": "生成パラメータ送信ターゲット",
         "send_image_target": "画像送信ターゲット",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "プロンプト送信ターゲット"
       }
     },

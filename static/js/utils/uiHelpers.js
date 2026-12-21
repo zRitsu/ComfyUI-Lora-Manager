@@ -1197,24 +1197,81 @@ async function sendTextToNodes(nodeIds, nodesMap, text, mode, messages = {}) {
   }
 }
 
+const PROMPT_MARKER_ROLES = new Set([
+  'send_prompt_target',
+  'send_positive_prompt',
+  'send_negative_prompt',
+  'meta_positive_prompt',
+  'meta_negative_prompt',
+]);
+
+function pickByPredicate(nodesMap, predicate) {
+  return Object.fromEntries(
+    Object.entries(nodesMap).filter(([, node]) => predicate(node)),
+  );
+}
+
+/**
+ * Resolve eligible prompt target nodes using a marked-first priority cascade.
+ * Runs after `filterRegistryNodes` so per-node exclusion always wins and
+ * explicit markers stay exempt from global exclusion lists.
+ *
+ * @param {Object} registryNodes
+ * @param {Object} [options]
+ * @param {'positive'|'negative'|null} [options.promptType=null]
+ * @returns {Object}
+ */
+function resolvePromptTargetNodes(registryNodes, { promptType = null } = {}) {
+  const eligibleNodes = filterRegistryNodes(
+    registryNodes,
+    (node) => isNodeEnabled(node) && node.capabilities?.text_widget_connected !== true,
+  );
+
+  let tiers;
+  if (promptType === 'positive') {
+    tiers = [
+      (node) => node.marker_role === 'send_positive_prompt',
+      (node) => node.marker_role === 'meta_positive_prompt',
+      (node) => node.marker_role === 'send_prompt_target',
+      (node) =>
+        node.capabilities?.has_text_widget === true &&
+        node.marker_role !== 'send_negative_prompt' &&
+        node.marker_role !== 'meta_negative_prompt',
+    ];
+  } else if (promptType === 'negative') {
+    tiers = [
+      (node) => node.marker_role === 'send_negative_prompt',
+      (node) => node.marker_role === 'meta_negative_prompt',
+      (node) => node.marker_role === 'send_prompt_target',
+      (node) =>
+        node.capabilities?.has_text_widget === true &&
+        node.marker_role !== 'send_positive_prompt' &&
+        node.marker_role !== 'meta_positive_prompt',
+    ];
+  } else {
+    tiers = [
+      (node) => node.marker_role != null && PROMPT_MARKER_ROLES.has(node.marker_role),
+      (node) => node.capabilities?.has_text_widget === true,
+    ];
+  }
+
+  for (const predicate of tiers) {
+    const matched = pickByPredicate(eligibleNodes, predicate);
+    if (Object.keys(matched).length > 0) {
+      return matched;
+    }
+  }
+
+  return {};
+}
+
 export async function sendEmbeddingToWorkflow(embeddingCode, onComplete = null) {
   const registry = await fetchWorkflowRegistry();
   if (!registry) {
     return false;
   }
 
-  const textNodes = filterRegistryNodes(registry.nodes, (node) => {
-    if (!isNodeEnabled(node)) {
-      return false;
-    }
-    if (node.capabilities?.text_widget_connected === true) {
-      return false;
-    }
-    return (
-      node.capabilities?.has_text_widget === true ||
-      node.marker_role === "send_prompt_target"
-    );
-  });
+  const textNodes = resolvePromptTargetNodes(registry.nodes);
 
   const nodeKeys = Object.keys(textNodes);
   if (nodeKeys.length === 0) {
@@ -1261,6 +1318,7 @@ export async function sendEmbeddingToWorkflow(embeddingCode, onComplete = null) 
  * Uses the same target node discovery as sendEmbeddingToWorkflow.
  * @param {string} promptText - The prompt/negative prompt text to send
  * @param {Object} [options] - Optional messages overrides
+ * @param {'positive'|'negative'|null} [options.promptType] - Optional prompt polarity for marker priority
  * @param {string} [options.actionTypeText] - Label for the action type (default "Prompt")
  * @param {string} [options.successMessage] - Success toast message
  * @param {string} [options.failureMessage] - Failure toast message
@@ -1274,19 +1332,8 @@ export async function sendPromptToWorkflow(promptText, options = {}) {
     return false;
   }
 
-  const textNodes = filterRegistryNodes(registry.nodes, (node) => {
-    if (!isNodeEnabled(node)) {
-      return false;
-    }
-    // A node whose text widget is backed by a connected input cannot have its
-    // text changed via the widget — execution reads the linked input.
-    if (node.capabilities?.text_widget_connected === true) {
-      return false;
-    }
-    return (
-      node.capabilities?.has_text_widget === true ||
-      node.marker_role === "send_prompt_target"
-    );
+  const textNodes = resolvePromptTargetNodes(registry.nodes, {
+    promptType: options.promptType ?? null,
   });
 
   const nodeKeys = Object.keys(textNodes);

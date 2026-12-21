@@ -209,6 +209,8 @@
         "meta_primary_sampler": "元数据提示：主采样器",
         "send_gen_params": "发送生成参数目标",
         "send_image_target": "发送图像目标",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "发送提示词目标"
       }
     },

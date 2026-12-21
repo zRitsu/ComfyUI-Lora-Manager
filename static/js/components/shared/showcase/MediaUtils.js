@@ -321,7 +321,13 @@ export function initMetadataPanelHandlers(container) {
                     promptText = stripLoraTags(promptText);
                 }
 
-                sendPromptToWorkflow(promptText);
+                const promptType = sendBtn.dataset.promptType || null;
+                sendPromptToWorkflow(
+                    promptText,
+                    promptType === 'negative'
+                        ? { promptType: 'negative', actionTypeText: 'Negative Prompt' }
+                        : (promptType ? { promptType } : {})
+                );
             });
         });
 

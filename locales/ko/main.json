@@ -209,6 +209,8 @@
         "meta_primary_sampler": "메타 힌트: 주 샘플러",
         "send_gen_params": "생성 파라미터 전송 대상",
         "send_image_target": "이미지 전송 대상",
+        "send_negative_prompt": "[TODO: Translate] Send Negative Prompt Target",
+        "send_positive_prompt": "[TODO: Translate] Send Positive Prompt Target",
         "send_prompt_target": "프롬프트 전송 대상"
       }
     },

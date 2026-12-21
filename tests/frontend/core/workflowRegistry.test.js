@@ -61,6 +61,26 @@ function createSubgraph({ id = "sub-1", nodes = [] } = {}) {
   return graph;
 }
 
+function createMultilineTextNode({ linked = false, id = 2, markerRole = null, converted = false } = {}) {
+  const valueWidget = converted
+    ? { name: "value", type: "converted-widget", origType: "customtext", value: "old multiline", callback: null }
+    : { name: "value", type: "customtext", value: "old multiline", callback: null };
+  return {
+    id,
+    comfyClass: "PrimitiveStringMultiline",
+    title: "Text (Multiline)",
+    mode: 0,
+    properties: markerRole ? { lm_marker_role: markerRole } : {},
+    widgets: [valueWidget],
+    widgets_values: ["old multiline"],
+    inputs: [
+      { name: "value", type: "STRING", widget: valueWidget, link: linked ? 202 : null },
+    ],
+    setDirtyCanvas: vi.fn(),
+    graph: null,
+  };
+}
+
 function createGraph({ nodes = [], subgraphs = [] } = {}) {
   const graph = {
     id: "root",
@@ -192,6 +212,47 @@ describe("LoraManager.WorkflowRegistry", () => {
       });
     });
 
+    it.each([
+      "send_positive_prompt",
+      "send_negative_prompt",
+      "meta_positive_prompt",
+      "meta_negative_prompt",
+    ])(
+      "registers a marked Text (Multiline) node (%s) and tracks its link state",
+      async (markerRole) => {
+        const freeNode = createMultilineTextNode({ id: 2, linked: false, markerRole });
+        const linkedNode = createMultilineTextNode({ id: 3, linked: true, markerRole });
+        appMock.graph = createGraph({ nodes: [freeNode, linkedNode] });
+
+        await extension.refreshRegistry(true);
+
+        const body = lastRegisterPayload(fetchMock);
+        expect(body.nodes).toHaveLength(2);
+        const freeEntry = body.nodes.find((n) => n.node_id === 2);
+        const linkedEntry = body.nodes.find((n) => n.node_id === 3);
+        expect(freeEntry.marker_role).toBe(markerRole);
+        expect(freeEntry.capabilities.text_widget_connected).toBe(false);
+        expect(linkedEntry.marker_role).toBe(markerRole);
+        expect(linkedEntry.capabilities.text_widget_connected).toBe(true);
+      }
+    );
+
+    it("detects text_widget_connected for a converted customtext widget", async () => {
+      const node = createMultilineTextNode({
+        id: 4,
+        linked: true,
+        markerRole: "send_positive_prompt",
+        converted: true,
+      });
+      appMock.graph = createGraph({ nodes: [node] });
+
+      await extension.refreshRegistry(true);
+
+      const body = lastRegisterPayload(fetchMock);
+      expect(body.nodes).toHaveLength(1);
+      expect(body.nodes[0].capabilities.text_widget_connected).toBe(true);
+    });
+
     it("clears trigger words when an adapted node is bypassed", async () => {
       const node = {
         id: 10,
@@ -254,6 +315,63 @@ describe("LoraManager.WorkflowRegistry", () => {
       expect(node.widgets[0].value).toBe("hello");
       expect(node.widgets_values[0]).toBe("hello");
       expect(callback).toHaveBeenCalledWith("hello");
+    });
+
+    it("updates a marked Text (Multiline) node value widget via inject_text", async () => {
+      const node = createMultilineTextNode({ id: 2, markerRole: "send_positive_prompt" });
+      const callback = vi.fn();
+      node.widgets[0].callback = callback;
+      appMock.graph = createGraph({ nodes: [node] });
+      extension.flashWidget = vi.fn();
+
+      await extension.applyWidgetUpdate({
+        node_id: 2,
+        action: "inject_text",
+        value: "new multiline prompt",
+        mode: "replace",
+      });
+
+      expect(node.widgets[0].value).toBe("new multiline prompt");
+      expect(node.widgets_values[0]).toBe("new multiline prompt");
+      expect(callback).toHaveBeenCalledWith("new multiline prompt");
+    });
+
+    it("prefers a multiline text widget over an earlier non-text widget", async () => {
+      const comboWidget = { name: "mode", type: "combo", value: "default", callback: vi.fn() };
+      const textareaWidget = {
+        name: "prompt_body",
+        type: "textarea",
+        options: { multiline: true },
+        value: "old body",
+        callback: vi.fn(),
+      };
+      const node = {
+        id: 5,
+        comfyClass: "CustomMultilineNode",
+        title: "Custom Multiline",
+        mode: 0,
+        properties: { lm_marker_role: "send_positive_prompt" },
+        widgets: [comboWidget, textareaWidget],
+        widgets_values: ["default", "old body"],
+        inputs: [],
+        setDirtyCanvas: vi.fn(),
+        graph: null,
+      };
+      appMock.graph = createGraph({ nodes: [node] });
+      extension.flashWidget = vi.fn();
+
+      await extension.applyWidgetUpdate({
+        node_id: 5,
+        action: "inject_text",
+        value: "updated body",
+        mode: "replace",
+      });
+
+      expect(comboWidget.value).toBe("default");
+      expect(comboWidget.callback).not.toHaveBeenCalled();
+      expect(textareaWidget.value).toBe("updated body");
+      expect(node.widgets_values[1]).toBe("updated body");
+      expect(textareaWidget.callback).toHaveBeenCalledWith("updated body");
     });
 
     it("skips inject_text when the target widget is connected and self-heals the registry", async () => {

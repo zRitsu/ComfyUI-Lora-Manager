@@ -253,4 +253,34 @@ describe('RecipeModal send workflow to ComfyUI', () => {
       expect(showToastMock).not.toHaveBeenCalled();
     });
   });
+
+  describe('send prompt buttons', () => {
+    it('passes promptType positive and negative to sendPromptToWorkflow', async () => {
+      document.body.innerHTML = `
+        <button id="sendPromptBtn"></button>
+        <button id="sendNegativePromptBtn"></button>
+      `;
+
+      const { sendPromptToWorkflow } = await import('../../../static/js/utils/uiHelpers.js');
+      const recipeModal = await createRecipeModal();
+      recipeModal.currentRecipe = {
+        gen_params: {
+          prompt: 'masterpiece, a cat',
+          negative_prompt: 'blurry, lowres',
+        },
+      };
+      recipeModal.setupCopyButtons();
+
+      document.getElementById('sendPromptBtn').click();
+      document.getElementById('sendNegativePromptBtn').click();
+
+      expect(sendPromptToWorkflow).toHaveBeenCalledWith('masterpiece, a cat', {
+        promptType: 'positive',
+      });
+      expect(sendPromptToWorkflow).toHaveBeenCalledWith('blurry, lowres', {
+        actionTypeText: 'Negative Prompt',
+        promptType: 'negative',
+      });
+    });
+  });
 });

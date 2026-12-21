@@ -28,6 +28,14 @@ const TEXT_CAPABLE_CLASSES = new Set([
     "CLIPTextEncode",
 ]);
 
+const PROMPT_MARKER_ROLES = new Set([
+    "send_prompt_target",
+    "send_positive_prompt",
+    "send_negative_prompt",
+    "meta_positive_prompt",
+    "meta_negative_prompt",
+]);
+
 /**
  * Parse a hex color (#RGB or #RRGGBB) into an [r, g, b] tuple.
  */
@@ -163,8 +171,9 @@ function tryResolvePrimitiveConnection(node, widgetName) {
 }
 
 /**
- * Resolve the widget that "send prompt" targets on `node`: the first
- * string-typed widget, falling back to the first non-hidden widget.
+ * Resolve the widget that "send prompt" targets on `node`, preferring
+ * multiline/prompt text widgets, then single-line string/text widgets, and
+ * finally falling back to the first non-hidden widget.
  * Shared by `isPromptWidgetConnected` and `applyWidgetUpdate` so the
  * candidate-set logic and the write path cannot drift apart.
  *
@@ -176,11 +185,37 @@ function resolveTextWidget(node) {
         return null;
     }
 
-    const TEXT_TYPES = new Set(["string", "customtext"]);
+    const effectiveType = (w) => {
+        if (w?.type === "converted-widget" && typeof w?.origType === "string") {
+            return w.origType.toLowerCase();
+        }
+        return typeof w?.type === "string" ? w.type.toLowerCase() : "";
+    };
+
+    const MULTILINE_TYPES = new Set([
+        "customtext",
+        "textarea",
+        "multiline",
+        "autocomplete_text_prompt",
+    ]);
+    const SINGLE_LINE_TYPES = new Set(["string", "text"]);
+
     return (
         node.widgets.find((w) => {
-            const t = typeof w?.type === "string" ? w.type.toLowerCase() : "";
-            return TEXT_TYPES.has(t) || t.includes("string");
+            const t = effectiveType(w);
+            if (t.includes("lora")) {
+                return false;
+            }
+            return (
+                MULTILINE_TYPES.has(t) ||
+                w?.options?.multiline === true ||
+                w?.inputEl?.tagName === "TEXTAREA" ||
+                w?.element?.tagName === "TEXTAREA"
+            );
+        }) ??
+        node.widgets.find((w) => {
+            const t = effectiveType(w);
+            return SINGLE_LINE_TYPES.has(t) || t.includes("string");
         }) ??
         node.widgets.find((w) => w?.name && !w.name.startsWith("_")) ??
         null
@@ -497,7 +532,7 @@ app.registerExtension({
                 // node cannot have its text changed via the widget — execution
                 // reads the linked input. Drop it from text-send candidates.
                 const textWidgetConnected =
-                    hasTextWidget || markerRole === "send_prompt_target"
+                    hasTextWidget || (markerRole != null && PROMPT_MARKER_ROLES.has(markerRole))
                         ? isPromptWidgetConnected(node)
                         : false;
                 const imageWidgetConnected = hasImageWidget
@@ -1061,6 +1096,7 @@ app.registerExtension({
          */
         const isDomWidget = (w) =>
             (w.inputEl && (w.inputEl.tagName === 'TEXTAREA' || w.inputEl.tagName === 'INPUT'))
+            || (w.element && (w.element.tagName === 'TEXTAREA' || w.element.tagName === 'INPUT'))
             || !!w.element?.querySelector?.('textarea, input');
 
         /**
@@ -1069,7 +1105,9 @@ app.registerExtension({
         const getDomEl = (w) =>
             (w.inputEl && (w.inputEl.tagName === 'TEXTAREA' || w.inputEl.tagName === 'INPUT'))
                 ? w.inputEl
-                : w.element?.querySelector?.('textarea, input') ?? null;
+                : (w.element && (w.element.tagName === 'TEXTAREA' || w.element.tagName === 'INPUT'))
+                    ? w.element
+                    : w.element?.querySelector?.('textarea, input') ?? null;
 
         // --- Track fade-out cancellers per widget so batch cleanup can stop
         //     any in-progress fade for ALL widgets in the batch, not just the

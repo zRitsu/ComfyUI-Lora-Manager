@@ -77,6 +77,29 @@ function imageRoleOption(extension, node) {
   );
 }
 
+function createMultilineTextNode() {
+  return {
+    id: 3,
+    comfyClass: "PrimitiveStringMultiline",
+    title: "Text (Multiline)",
+    properties: {},
+    mode: 0,
+    widgets: [{ name: "value", type: "customtext", value: "" }],
+    inputs: [{ name: "value", type: "STRING", link: null }],
+    setDirtyCanvas: vi.fn(),
+  };
+}
+
+function markerOption(extension, node, label) {
+  const menuItems = extension.getNodeMenuItems(node);
+  const markAs = menuItems.find(
+    (item) => item && String(item.content).includes("Mark as"),
+  );
+  return markAs.submenu.options.find(
+    (item) => item && String(item.content).includes(label),
+  );
+}
+
 describe("node_marker Send Image Target validation", () => {
   beforeEach(() => {
     toastMock.mockClear();
@@ -102,4 +125,26 @@ describe("node_marker Send Image Target validation", () => {
     expect(toastMock).toHaveBeenCalledTimes(1);
     expect(toastMock.mock.calls[0][0]).toMatchObject({ severity: "warn" });
   });
+
+  it.each([
+    ["Send Positive Prompt Target", "send_positive_prompt", "\uD83D\uDFE2 "],
+    ["Send Negative Prompt Target", "send_negative_prompt", "\uD83D\uDD34 "],
+  ])(
+    "marks and clears %s on a Text (Multiline) node",
+    async (label, expectedRole, expectedPrefix) => {
+      const extension = await loadMarkerExtension();
+      const node = createMultilineTextNode();
+
+      markerOption(extension, node, label).callback();
+
+      expect(node.properties.lm_marker_role).toBe(expectedRole);
+      expect(node.title).toBe(`${expectedPrefix}Text (Multiline)`);
+      expect(toastMock).not.toHaveBeenCalled();
+
+      markerOption(extension, node, "Clear marker").callback();
+
+      expect(node.properties.lm_marker_role).toBeUndefined();
+      expect(node.title).toBe("Text (Multiline)");
+    },
+  );
 });

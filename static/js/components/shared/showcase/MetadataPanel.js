@@ -66,7 +66,7 @@ export function generateMetadataPanel(hasParams, hasPrompts, prompt, negativePro
                 <div class="param-header">
                     <span class="metadata-label">Prompt:</span>
                     <div class="param-actions">
-                        <button class="send-prompt-btn" data-prompt-index="${promptIndex}" title="Send Prompt to Workflow">
+                        <button class="send-prompt-btn" data-prompt-index="${promptIndex}" data-prompt-type="positive" title="Send Prompt to Workflow">
                             <i class="fas fa-paper-plane"></i>
                         </button>
                         <button class="copy-prompt-btn" data-prompt-index="${promptIndex}" title="Copy Prompt">
@@ -89,7 +89,7 @@ export function generateMetadataPanel(hasParams, hasPrompts, prompt, negativePro
                 <div class="param-header">
                     <span class="metadata-label">Negative Prompt:</span>
                     <div class="param-actions">
-                        <button class="send-prompt-btn" data-prompt-index="${negPromptIndex}" title="Send Negative Prompt to Workflow">
+                        <button class="send-prompt-btn" data-prompt-index="${negPromptIndex}" data-prompt-type="negative" title="Send Negative Prompt to Workflow">
                             <i class="fas fa-paper-plane"></i>
                         </button>
                         <button class="copy-prompt-btn" data-prompt-index="${negPromptIndex}" title="Copy Negative Prompt">
