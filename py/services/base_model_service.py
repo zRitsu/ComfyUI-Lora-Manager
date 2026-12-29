@@ -1,8 +1,9 @@
 from abc import ABC, abstractmethod
 import asyncio
+from collections import OrderedDict
 import re
 import random
-from typing import Any, Awaitable, Dict, List, Optional, Type, Union, TYPE_CHECKING, cast
+from typing import Any, Awaitable, ClassVar, Dict, List, NamedTuple, Optional, Type, Union, TYPE_CHECKING, cast
 import logging
 import os
 import time
@@ -22,14 +23,15 @@ from .model_query import (
     strip_model_file_extension,
 )
 from .settings_manager import get_settings_manager
+from .auto_tag_service import extract_auto_tags
 from .model_sources import source_group_key
-from .model_cache import sort_by_published_at, sort_by_tag_order
+from .model_cache import ModelCache, sort_by_published_at, sort_by_tag_order
 from ..utils.civitai_utils import (
     LICENSE_PERMISSION_BITS,
     build_civitai_model_page_url,
     decode_license_flags,
 )
-from ..utils.root_paths import normalize_root_identity
+from ..utils.root_paths import find_containing_root, normalize_root_identity
 from ..utils.sidecar_paths import is_centralized
 
 logger = logging.getLogger(__name__)
@@ -39,8 +41,25 @@ if TYPE_CHECKING:
     from .model_update_service import ModelUpdateService
 
 
+class _UpdateFlagContext(NamedTuple):
+    """Bulk update-check results shared by pre-filtering and page annotation."""
+
+    resolved: Optional[Dict[int, bool]]
+    records: Optional[Dict[int, Any]]
+    same_base_mode: bool
+    hide_early_access: bool
+    hide_paid: bool
+
+
 class BaseModelService(ABC):
     """Base service class for all model types"""
+
+    # Short-lived memo for the pre-pagination filter+group pipeline so concurrent
+    # window-page bursts (New UI useQueries) and sequential page turns (Classic)
+    # compute the O(N) filter/group passes once per filter signature rather than
+    # once per page request.
+    FILTERED_CACHE_TTL_SECONDS: ClassVar[float] = 3.0
+    FILTERED_CACHE_SIZE: ClassVar[int] = 4
 
     def __init__(
         self,
@@ -74,6 +93,8 @@ class BaseModelService(ABC):
         self.filter_set = filter_set or ModelFilterSet(self.settings)
         self.search_strategy = search_strategy or SearchStrategy()
         self.update_service = update_service
+        self._filtered_result_cache: "OrderedDict[tuple, tuple]" = OrderedDict()
+        self._filtered_inflight: Dict[tuple, asyncio.Task] = {}
 
     async def get_paginated_data(
         self,
@@ -97,9 +118,15 @@ class BaseModelService(ABC):
         allow_selling_generated_content: Optional[bool] = None,
         license_permissions: Optional[Dict[str, str]] = None,
         tag_logic: str = "any",
+        paths_only: bool = False,
         **kwargs,
     ) -> Dict[str, Any]:
-        """Get paginated and filtered model data"""
+        """Get paginated and filtered model data.
+
+        When ``paths_only`` is true, skip pagination/formatting and return every
+        matching file path plus its total. Bulk selection uses this to resolve
+        "select all matching filters" without loading card payloads.
+        """
         overall_start = time.perf_counter()
 
         sort_params = self.cache_repository.parse_sort(sort_by)
@@ -112,238 +139,350 @@ class BaseModelService(ABC):
             sorted_data = await self._fetch_with_usage_sort(sort_params)
         else:
             sorted_data = await self.cache_repository.fetch_sorted(sort_params)
-        # Pre-compute auto_tags for every item — needed for both filtering
-        # and display. Computation is cheap (string regex on 2-3 fields).
-        from .auto_tag_service import extract_auto_tags
-        for item in sorted_data:
-            item["auto_tags"] = extract_auto_tags(item)
+        # auto_tags are served from ModelCache's side table for filters; page
+        # items are filled below after pagination so no full-list regex pass runs.
         fetch_duration = time.perf_counter() - t0
         initial_count = len(sorted_data)
 
-        # Optionally filter by civitai model ID (shows all local versions of a specific model)
-        civitai_model_id = kwargs.get("civitai_model_id")
-        if civitai_model_id is not None:
-            sorted_data = [
-                item for item in sorted_data
-                if self._extract_group_key(item) == civitai_model_id
-            ]
-            # VLM mode: always sort by version ID descending (newest version first),
-            # regardless of the current sort_by preference.
-            # Fall back to modified timestamp for non-CivitAI sources.
-            sorted_data.sort(
-                key=lambda x: self._extract_version_id(x)
-                or x.get("modified", 0)
-                or 0,
-                reverse=True,
-            )
-
-        # Optionally group by civitai modelId, showing only the latest version per model
-        dedup_lost = 0
-        if kwargs.get("group_by_model") and civitai_model_id is None:
-            # Determine whether to further sub-group by base model
-            # When version_grouping is "same_base", versions with different
-            # base models are effectively different groups — the dedup key
-            # needs to include base_model so the version count and VLM flow
-            # stay consistent (card shows correct count for its base model).
-            group_by_base = self._resolve_version_grouping() == "same_base"
-
-            # Group-aware filters must see every local version: a card stands
-            # for the whole model, so a base-model or search match on a version
-            # hidden behind the newest one must keep the card — and that
-            # matching version should be the one shown. Narrow the candidates
-            # for the representative slot, but keep counting every version so
-            # the "N versions" badge keeps the model's total.
-            # Only the filters evaluated here are group-aware; the remaining
-            # criteria (folder, tags, favorites, license, ...) still run against
-            # the chosen representative in the pipeline below.
-            # ``hash_filters`` bypass the common filter pipeline below, so only
-            # narrow when those filters will actually be applied.
-            # See issue #1210.
-            base_model_filter = (
-                set(base_models)
-                if base_models and not hash_filters
-                else set()
-            )
-            candidates = sorted_data
-            if base_model_filter:
-                candidates = [
-                    item
-                    for item in candidates
-                    if item.get("base_model") in base_model_filter
+        async def _run_filter_pipeline() -> tuple[List[Dict[str, Any]], int, int]:
+            pipeline_data = sorted_data
+            # Optionally filter by civitai model ID (shows all local versions of a specific model)
+            civitai_model_id = kwargs.get("civitai_model_id")
+            if civitai_model_id is not None:
+                pipeline_data = [
+                    item for item in pipeline_data
+                    if self._extract_group_key(item) == civitai_model_id
                 ]
-            if search and not hash_filters:
-                candidates = self.search_strategy.apply(
-                    candidates,
-                    search,
-                    self.search_strategy.normalize_options(search_options),
-                    fuzzy_search,
+                # VLM mode: always sort by version ID descending (newest version first),
+                # regardless of the current sort_by preference.
+                # Fall back to modified timestamp for non-CivitAI sources.
+                pipeline_data.sort(
+                    key=lambda x: self._extract_version_id(x)
+                    or x.get("modified", 0)
+                    or 0,
+                    reverse=True,
                 )
 
-            version_counter = {}  # group key -> version count (all versions)
-            grouped_items = 0
-            for item in sorted_data:
-                key = self._group_key(item, group_by_base)
-                if key is None:
-                    continue
-                grouped_items += 1
-                version_counter[key] = version_counter.get(key, 0) + 1
-            dedup_lost = grouped_items - len(version_counter)
-
-            dedup_map = {}  # group key -> (representative, version_or_modified)
-            standalone = []
-            for item in candidates:
-                key = self._group_key(item, group_by_base)
-                if key is None:
-                    standalone.append(item)
-                    continue
-                # Prefer CivitAI version_id; fall back to modified timestamp
-                vid = self._extract_version_id(item)
-                if vid is None:
-                    vid = item.get("modified", 0) or 0
-                if key not in dedup_map or vid > dedup_map[key][1]:
-                    dedup_map[key] = (item, vid)
-            # Attach version_count to each surviving grouped item (shallow copy
-            # to avoid mutating cached dicts — the cache is shared across requests)
-            for key, (item, vid) in dedup_map.items():
-                item = dict(item)
-                item["version_count"] = version_counter[key]
-                dedup_map[key] = (item, vid)
-            sorted_data = [entry[0] for entry in dedup_map.values()] + standalone
-
-        # Re-sort by version_count (grouped: after dedup; non-grouped: group internally, sort, expand)
-        if sort_params.key == "versions_count" and civitai_model_id is None:
-            reverse = sort_params.order == "desc"
-            if kwargs.get("group_by_model"):
-                # Grouped mode: items are already dedup'd with version_count attached
-                sorted_data.sort(
-                    key=lambda x: (
-                        x.get("version_count", 0),
-                        (x.get("model_name") or x.get("file_name") or "").lower(),
-                        x.get("file_path", "").lower(),
-                    ),
-                    reverse=reverse,
-                )
-            else:
-                # Non-grouped mode: group internally, sort groups by count, expand
-                # Respect the version_grouping setting (same logic as grouped dedup)
+            # Optionally group by civitai modelId, showing only the latest version per model
+            dedup_lost = 0
+            if kwargs.get("group_by_model") and civitai_model_id is None:
+                # Determine whether to further sub-group by base model
+                # When version_grouping is "same_base", versions with different
+                # base models are effectively different groups — the dedup key
+                # needs to include base_model so the version count and VLM flow
+                # stay consistent (card shows correct count for its base model).
                 group_by_base = self._resolve_version_grouping() == "same_base"
 
-                model_groups: Dict[Any, List[Dict[str, Any]]] = {}
-                ungrouped_standalone: List[Dict[str, Any]] = []
-                for item in sorted_data:
+                # Group-aware filters must see every local version: a card stands
+                # for the whole model, so a base-model or search match on a version
+                # hidden behind the newest one must keep the card — and that
+                # matching version should be the one shown. Narrow the candidates
+                # for the representative slot, but keep counting every version so
+                # the "N versions" badge keeps the model's total.
+                # Only the filters evaluated here are group-aware; the remaining
+                # criteria (folder, tags, favorites, license, ...) still run against
+                # the chosen representative in the pipeline below.
+                # ``hash_filters`` bypass the common filter pipeline below, so only
+                # narrow when those filters will actually be applied.
+                # See issue #1210.
+                base_model_filter = (
+                    set(base_models)
+                    if base_models and not hash_filters
+                    else set()
+                )
+                candidates = pipeline_data
+                if base_model_filter:
+                    candidates = [
+                        item
+                        for item in candidates
+                        if item.get("base_model") in base_model_filter
+                    ]
+                if search and not hash_filters:
+                    candidates = self.search_strategy.apply(
+                        candidates,
+                        search,
+                        self.search_strategy.normalize_options(search_options),
+                        fuzzy_search,
+                    )
+
+                version_counter = {}  # group key -> version count (all versions)
+                grouped_items = 0
+                for item in pipeline_data:
                     key = self._group_key(item, group_by_base)
                     if key is None:
-                        ungrouped_standalone.append(item)
                         continue
-                    model_groups.setdefault(key, []).append(item)
-                # Sort versions within each group by version id (descending);
-                # fall back to modified timestamp for non-CivitAI sources.
-                for items in model_groups.values():
-                    items.sort(
-                        key=lambda x: self._extract_version_id(x)
-                        or x.get("modified", 0)
-                        or 0,
-                        reverse=True,
+                    grouped_items += 1
+                    version_counter[key] = version_counter.get(key, 0) + 1
+                dedup_lost = grouped_items - len(version_counter)
+
+                dedup_map = {}  # group key -> (representative, version_or_modified)
+                standalone = []
+                for item in candidates:
+                    key = self._group_key(item, group_by_base)
+                    if key is None:
+                        standalone.append(item)
+                        continue
+                    # Prefer CivitAI version_id; fall back to modified timestamp
+                    vid = self._extract_version_id(item)
+                    if vid is None:
+                        vid = item.get("modified", 0) or 0
+                    if key not in dedup_map or vid > dedup_map[key][1]:
+                        dedup_map[key] = (item, vid)
+                # Attach version_count to each surviving grouped item (shallow copy
+                # to avoid mutating cached dicts — the cache is shared across requests)
+                for key, (item, vid) in dedup_map.items():
+                    item = dict(item)
+                    item["version_count"] = version_counter[key]
+                    dedup_map[key] = (item, vid)
+                pipeline_data = [entry[0] for entry in dedup_map.values()] + standalone
+
+            # Re-sort by version_count (grouped: after dedup; non-grouped: group internally, sort, expand)
+            if sort_params.key == "versions_count" and civitai_model_id is None:
+                reverse = sort_params.order == "desc"
+                if kwargs.get("group_by_model"):
+                    # Grouped mode: items are already dedup'd with version_count attached
+                    pipeline_data.sort(
+                        key=lambda x: (
+                            x.get("version_count", 0),
+                            (x.get("model_name") or x.get("file_name") or "").lower(),
+                            x.get("file_path", "").lower(),
+                        ),
+                        reverse=reverse,
                     )
-                # Sort groups by version count
-                sorted_groups = sorted(
-                    model_groups.values(),
-                    key=lambda items: len(items),
-                    reverse=reverse,
+                else:
+                    # Non-grouped mode: group internally, sort groups by count, expand
+                    # Respect the version_grouping setting (same logic as grouped dedup)
+                    group_by_base = self._resolve_version_grouping() == "same_base"
+
+                    model_groups: Dict[Any, List[Dict[str, Any]]] = {}
+                    ungrouped_standalone: List[Dict[str, Any]] = []
+                    for item in pipeline_data:
+                        key = self._group_key(item, group_by_base)
+                        if key is None:
+                            ungrouped_standalone.append(item)
+                            continue
+                        model_groups.setdefault(key, []).append(item)
+                    # Sort versions within each group by version id (descending);
+                    # fall back to modified timestamp for non-CivitAI sources.
+                    for items in model_groups.values():
+                        items.sort(
+                            key=lambda x: self._extract_version_id(x)
+                            or x.get("modified", 0)
+                            or 0,
+                            reverse=True,
+                        )
+                    # Sort groups by version count
+                    sorted_groups = sorted(
+                        model_groups.values(),
+                        key=lambda items: len(items),
+                        reverse=reverse,
+                    )
+                    # Flatten: grouped items first, standalone items last
+                    pipeline_data = []
+                    for items in sorted_groups:
+                        pipeline_data.extend(items)
+                    pipeline_data.extend(ungrouped_standalone)
+
+            if (
+                sort_params.key == "published"
+                and kwargs.get("group_by_model")
+                and civitai_model_id is None
+            ):
+                pipeline_data = sort_by_published_at(
+                    pipeline_data,
+                    sort_params.order,
+                    lambda item: (item.get("model_name") or item.get("file_name") or ""),
                 )
-                # Flatten: grouped items first, standalone items last
-                sorted_data = []
-                for items in sorted_groups:
-                    sorted_data.extend(items)
-                sorted_data.extend(ungrouped_standalone)
 
-        if (
-            sort_params.key == "published"
-            and kwargs.get("group_by_model")
-            and civitai_model_id is None
-        ):
-            sorted_data = sort_by_published_at(
-                sorted_data,
-                sort_params.order,
-                lambda item: (item.get("model_name") or item.get("file_name") or ""),
+            if sort_params.key == "tag_order" and civitai_model_id is None:
+                pipeline_data = sort_by_tag_order(
+                    pipeline_data,
+                    sort_params.order,
+                    self.settings.get("tag_sort_order", ""),
+                    lambda item: (item.get("model_name") or item.get("file_name") or ""),
+                )
+
+            auto_tags_getter = await self._get_auto_tags_getter() if auto_tags else None
+            lower_tags_getter = await self._get_lower_tags_getter() if tags else None
+            if hash_filters:
+                filtered_data = await self._apply_hash_filters(pipeline_data, hash_filters)
+            else:
+                filtered_data = await self._apply_common_filters(
+                    pipeline_data,
+                    folder=folder,
+                    folder_include=folder_include,
+                    folder_exclude=folder_exclude,
+                    base_models=base_models,
+                    model_types=model_types,
+                    tags=tags,
+                    auto_tags=auto_tags,
+                    favorites_only=favorites_only,
+                    search_options=search_options,
+                    tag_logic=tag_logic,
+                    auto_tags_getter=auto_tags_getter,
+                    lower_tags_getter=lower_tags_getter,
+                )
+
+                if search:
+                    filtered_data = await self._apply_search_filters(
+                        filtered_data,
+                        search,
+                        fuzzy_search,
+                        search_options,
+                    )
+
+                filtered_data = await self._apply_specific_filters(filtered_data, **kwargs)
+
+                # Apply license-based filters
+                if credit_required is not None:
+                    filtered_data = await self._apply_credit_required_filter(
+                        filtered_data, credit_required
+                    )
+
+                if allow_selling_generated_content is not None:
+                    filtered_data = await self._apply_allow_selling_filter(
+                        filtered_data, allow_selling_generated_content
+                    )
+
+                if license_permissions:
+                    filtered_data = await self._apply_license_permissions_filter(
+                        filtered_data, license_permissions
+                    )
+            return filtered_data, len(filtered_data), dedup_lost
+
+        filter_start = time.perf_counter()
+        filter_cache_key = None
+        if not hash_filters:
+            try:
+                filter_cache_key = await self._build_filtered_cache_key(
+                    sort_params=sort_params,
+                    params={
+                        "folder": folder,
+                        "folder_include": folder_include,
+                        "folder_exclude": folder_exclude,
+                        "search": search,
+                        "fuzzy_search": fuzzy_search,
+                        "base_models": base_models,
+                        "model_types": model_types,
+                        "tags": tags,
+                        "auto_tags": auto_tags,
+                        "search_options": search_options,
+                        "favorites_only": favorites_only,
+                        "credit_required": credit_required,
+                        "allow_selling_generated_content": allow_selling_generated_content,
+                        "license_permissions": license_permissions,
+                        "tag_logic": tag_logic,
+                        "extra": kwargs,
+                    },
+                )
+            except Exception:
+                filter_cache_key = None
+
+        if filter_cache_key is not None:
+            filtered_data, post_filter_count, dedup_lost = await self._get_or_compute_filtered_list(
+                filter_cache_key, _run_filter_pipeline
             )
-
-        if sort_params.key == "tag_order" and civitai_model_id is None:
-            sorted_data = sort_by_tag_order(
-                sorted_data,
-                sort_params.order,
-                self.settings.get("tag_sort_order", ""),
-                lambda item: (item.get("model_name") or item.get("file_name") or ""),
-            )
-
-        t1 = time.perf_counter()
-        if hash_filters:
-            filtered_data = await self._apply_hash_filters(sorted_data, hash_filters)
         else:
-            filtered_data = await self._apply_common_filters(
-                sorted_data,
-                folder=folder,
-                folder_include=folder_include,
-                folder_exclude=folder_exclude,
-                base_models=base_models,
-                model_types=model_types,
-                tags=tags,
-                auto_tags=auto_tags,
-                favorites_only=favorites_only,
-                search_options=search_options,
-                tag_logic=tag_logic,
-            )
+            filtered_data, post_filter_count, dedup_lost = await _run_filter_pipeline()
+        filter_duration = time.perf_counter() - filter_start
 
-            if search:
-                filtered_data = await self._apply_search_filters(
-                    filtered_data,
-                    search,
-                    fuzzy_search,
-                    search_options,
-                )
-
-            filtered_data = await self._apply_specific_filters(filtered_data, **kwargs)
-
-            # Apply license-based filters
-            if credit_required is not None:
-                filtered_data = await self._apply_credit_required_filter(
-                    filtered_data, credit_required
-                )
-
-            if allow_selling_generated_content is not None:
-                filtered_data = await self._apply_allow_selling_filter(
-                    filtered_data, allow_selling_generated_content
-                )
-
-            if license_permissions:
-                filtered_data = await self._apply_license_permissions_filter(
-                    filtered_data, license_permissions
-                )
-        filter_duration = time.perf_counter() - t1
-        post_filter_count = len(filtered_data)
-
-        annotated_for_filter: Optional[List[Dict[str, Any]]] = None
         t2 = time.perf_counter()
+        update_context: Optional[_UpdateFlagContext] = None
+        highest_cache: Dict[int, Dict[str, int]] = {}
         if update_available_only:
-            annotated_for_filter = await self._annotate_update_flags(filtered_data)
-            filtered_data = [
-                item for item in annotated_for_filter if item.get("update_available")
-            ]
+            if self.update_service is None:
+                filtered_data = []
+            else:
+                ordered_ids: List[int] = []
+                seen_ids = set()
+                item_model_ids: List[Optional[int]] = []
+                im_append = item_model_ids.append
+                dget = dict.get
+                for item in filtered_data:
+                    civitai = dget(item, "civitai")
+                    model_id = (
+                        dget(civitai, "modelId") if isinstance(civitai, dict) else None
+                    )
+                    if model_id is not None and type(model_id) is not int:
+                        try:
+                            model_id = int(model_id)
+                        except (TypeError, ValueError):
+                            model_id = None
+                    im_append(model_id)
+                    if model_id is not None and model_id not in seen_ids:
+                        seen_ids.add(model_id)
+                        ordered_ids.append(model_id)
+                if ordered_ids:
+                    update_context = await self._resolve_update_bulk_context(ordered_ids)
+                    # Filter original item references without dict(item) copies;
+                    # shallow copies are made only for the final page below.
+                    filtered_data = self._filter_update_available_items(
+                        filtered_data,
+                        item_model_ids,
+                        update_context,
+                        highest_cache,
+                    )
+                else:
+                    filtered_data = []
         update_filter_duration = time.perf_counter() - t2
         final_count = len(filtered_data)
+
+        if paths_only:
+            paths = [
+                # Match format_response's API spelling (forward slashes) so the
+                # resolved selection keys line up with model.file_path on every
+                # platform.
+                str(item["file_path"]).replace(os.sep, "/")
+                for item in filtered_data
+                if item.get("file_path")
+            ]
+            overall_duration = time.perf_counter() - overall_start
+            logger.debug(
+                "%s.get_paginated_data(paths_only) took %.3fs (fetch: %.3fs, filter: %.3fs). "
+                "Counts: initial=%d, final=%d",
+                self.__class__.__name__,
+                overall_duration,
+                fetch_duration,
+                filter_duration,
+                initial_count,
+                len(paths),
+            )
+            return {
+                "paths": paths,
+                "total": len(paths),
+                "items": [],
+                "page": 1,
+                "page_size": len(paths),
+                "total_pages": 1 if paths else 0,
+            }
 
         t3 = time.perf_counter()
         paginated = self._paginate(filtered_data, page, page_size)
         pagination_duration = time.perf_counter() - t3
 
         t4 = time.perf_counter()
+        page_items = paginated["items"]
+        # Refresh auto_tags for only the page items (<= page_size) on shallow
+        # response copies so original ModelCache item dicts stay untouched.
         if update_available_only:
-            # Items already include update flags thanks to the pre-filter annotation.
-            paginated["items"] = list(paginated["items"])
+            # Attach flags from the pre-filter resolution to page copies only,
+            # never mutating ModelCache item dicts or re-querying update_service.
+            annotated_page: List[Dict[str, Any]] = []
+            for item in page_items:
+                copied = dict(item)
+                copied["auto_tags"] = extract_auto_tags(item)
+                copied["update_available"] = (
+                    self._compute_item_update_flag(item, update_context, highest_cache)
+                    if update_context is not None
+                    else False
+                )
+                annotated_page.append(copied)
+            paginated["items"] = annotated_page
         else:
-            paginated["items"] = await self._annotate_update_flags(
-                paginated["items"],
-            )
+            annotated_page = await self._annotate_update_flags(page_items)
+            for item in annotated_page:
+                item["auto_tags"] = extract_auto_tags(item)
+            paginated["items"] = annotated_page
         annotate_duration = time.perf_counter() - t4
 
         overall_duration = time.perf_counter() - overall_start
@@ -363,6 +502,95 @@ class BaseModelService(ABC):
             final_count,
         )
         return paginated
+
+
+    @staticmethod
+    def _freeze_filter_key(value: Any) -> Any:
+        """Convert nested filter parameters into a canonical hashable tuple."""
+        if isinstance(value, dict):
+            return tuple(sorted((str(k), BaseModelService._freeze_filter_key(v)) for k, v in value.items()))
+        if isinstance(value, (list, tuple)):
+            return tuple(BaseModelService._freeze_filter_key(v) for v in value)
+        if isinstance(value, (set, frozenset)):
+            return tuple(sorted(BaseModelService._freeze_filter_key(v) for v in value))
+        if isinstance(value, (str, int, float, bool)) or value is None:
+            return value
+        return repr(value)
+
+    async def _build_filtered_cache_key(self, *, sort_params: Any, params: Dict[str, Any]) -> Optional[tuple]:
+        """Build a data-revision-scoped cache key, or None to disable caching."""
+        cache_obj = await self.cache_repository.get_cache()
+        revision = getattr(cache_obj, "cache_revision", None)
+        if revision is None:
+            return None
+        raw_data = getattr(cache_obj, "raw_data", None)
+        raw_info = (id(raw_data), len(raw_data) if raw_data is not None else 0)
+        settings_get = getattr(self.settings, "get", None)
+        settings_tuple = (
+            settings_get("show_only_sfw", False) if callable(settings_get) else None,
+            settings_get("version_grouping", "same_base") if callable(settings_get) else None,
+            settings_get("tag_sort_order", "") if callable(settings_get) else None,
+        )
+        return (
+            self.model_type,
+            revision,
+            raw_info,
+            settings_tuple,
+            sort_params.key,
+            sort_params.order,
+            sort_params.seed,
+            self._freeze_filter_key(params),
+        )
+
+    async def _get_or_compute_filtered_list(
+        self,
+        key: tuple,
+        factory,
+    ) -> tuple[List[Dict[str, Any]], int, int]:
+        """Memoize or coalesce the pre-pagination filter computation.
+
+        Concurrent page requests for the same filter signature share one task;
+        asyncio.shield keeps an aborted page request from cancelling the shared
+        computation needed by sibling window pages.
+        """
+        now = time.monotonic()
+        entry = self._filtered_result_cache.get(key)
+        if entry is not None and entry[0] > now:
+            self._filtered_result_cache.move_to_end(key)
+            cached_list = entry[1]
+            return list(cached_list), len(cached_list), entry[2]
+        if entry is not None:
+            self._filtered_result_cache.pop(key, None)
+
+        task = self._filtered_inflight.get(key)
+        if task is None:
+            async def _produce() -> tuple[List[Dict[str, Any]], int, int]:
+                items, _, dedup_lost = await factory()
+                self._filtered_result_cache[key] = (
+                    time.monotonic() + self.FILTERED_CACHE_TTL_SECONDS,
+                    items,
+                    dedup_lost,
+                )
+                self._filtered_result_cache.move_to_end(key)
+                while len(self._filtered_result_cache) > self.FILTERED_CACHE_SIZE:
+                    self._filtered_result_cache.popitem(last=False)
+                return items, len(items), dedup_lost
+
+            task = asyncio.create_task(_produce())
+            self._filtered_inflight[key] = task
+
+            def _on_done(t: asyncio.Task, k: tuple = key) -> None:
+                self._filtered_inflight.pop(k, None)
+                if not t.cancelled():
+                    try:
+                        t.exception()
+                    except Exception:
+                        pass
+
+            task.add_done_callback(_on_done)
+
+        items, count, dedup_lost = await asyncio.shield(task)
+        return list(items), count, dedup_lost
 
     async def get_excluded_paginated_data(
         self,
@@ -573,6 +801,8 @@ class BaseModelService(ABC):
         favorites_only: bool = False,
         search_options: dict[str, Any] | None = None,
         tag_logic: str = "any",
+        auto_tags_getter=None,
+        lower_tags_getter=None,
     ) -> List[Dict[str, Any]]:
         """Apply common filters that work across all model types"""
         normalized_options = self.search_strategy.normalize_options(search_options)
@@ -587,8 +817,30 @@ class BaseModelService(ABC):
             favorites_only=favorites_only,
             search_options=normalized_options,
             tag_logic=tag_logic,
+            auto_tags_getter=auto_tags_getter,
+            lower_tags_getter=lower_tags_getter,
         )
         return self.filter_set.apply(data, criteria)
+
+    async def _get_auto_tags_getter(self):
+        """Return ModelCache's precomputed auto_tags lookup when available."""
+        try:
+            cache = await self.cache_repository.get_cache()
+        except Exception:
+            return None
+        if isinstance(cache, ModelCache):
+            return cache.get_auto_tags_for_item
+        return None
+
+    async def _get_lower_tags_getter(self):
+        """Return ModelCache's precomputed lowercase tag-set lookup when available."""
+        try:
+            cache = await self.cache_repository.get_cache()
+        except Exception:
+            return None
+        if isinstance(cache, ModelCache):
+            return cache.get_lower_tags_for_item
+        return None
 
     async def _apply_search_filters(
         self,
@@ -738,21 +990,40 @@ class BaseModelService(ABC):
                 item["update_available"] = False
             return annotated
 
-        id_to_items: Dict[int, List[Dict[str, Any]]] = {}
+        seen_ids = set()
         ordered_ids: List[int] = []
         for item in annotated:
             model_id = self._extract_model_id(item)
             if model_id is None:
                 item["update_available"] = False
                 continue
-            if model_id not in id_to_items:
-                id_to_items[model_id] = []
+            if model_id not in seen_ids:
+                seen_ids.add(model_id)
                 ordered_ids.append(model_id)
-            id_to_items[model_id].append(item)
 
         if not ordered_ids:
             return annotated
 
+        context = await self._resolve_update_bulk_context(ordered_ids)
+        highest_cache: Dict[int, Dict[str, int]] = {}
+        for item in annotated:
+            item["update_available"] = self._compute_item_update_flag(
+                item, context, highest_cache
+            )
+
+        return annotated
+
+    async def _resolve_update_bulk_context(
+        self,
+        ordered_ids: List[int],
+    ) -> _UpdateFlagContext:
+        """Resolve bulk update flags/records for ``ordered_ids`` (shared helper).
+
+        Caller must ensure ``self.update_service is not None`` and ``ordered_ids``
+        is non-empty. Fallback behavior on bulk errors matches historical
+        ``_annotate_update_flags`` semantics (per-id ``has_update`` gather).
+        """
+        assert self.update_service is not None
         same_base_mode = self._resolve_version_grouping() == "same_base"
 
         # Check user setting for hiding early access updates
@@ -839,36 +1110,81 @@ class BaseModelService(ABC):
                     continue
                 resolved[model_id] = bool(result)
 
-        for model_id, items_for_id in id_to_items.items():
-            default_flag = bool(resolved.get(model_id, False)) if resolved else False
-            record = records.get(model_id) if records else None
-            base_highest_versions = (
-                self._build_highest_local_versions_by_base(record)
-                if same_base_mode and record
-                else {}
-            )
-            for item in items_for_id:
-                if same_base_mode and record is not None:
-                    base_model = self._extract_base_model(item)
-                    normalized_base = self._normalize_base_model_name(base_model)
-                    threshold_version = (
-                        base_highest_versions.get(normalized_base)
-                        if normalized_base
-                        else None
-                    )
-                    if threshold_version is None:
-                        threshold_version = self._extract_version_id(item)
-                    flag = record.has_update_for_base(
-                        threshold_version,
-                        base_model,
-                        hide_early_access=hide_early_access,
-                        hide_paid=hide_paid,
-                    )
-                else:
-                    flag = default_flag
-                item["update_available"] = flag
+        return _UpdateFlagContext(
+            resolved=resolved,
+            records=records,
+            same_base_mode=same_base_mode,
+            hide_early_access=hide_early_access,
+            hide_paid=hide_paid,
+        )
 
-        return annotated
+    def _compute_item_update_flag(
+        self,
+        item: Dict[str, Any],
+        context: _UpdateFlagContext,
+        highest_cache: Optional[Dict[int, Dict[str, int]]] = None,
+    ) -> bool:
+        """Compute ``update_available`` for a single item from a bulk context."""
+        model_id = self._extract_model_id(item)
+        if model_id is None:
+            return False
+
+        default_flag = (
+            bool(context.resolved.get(model_id, False)) if context.resolved else False
+        )
+        record = context.records.get(model_id) if context.records else None
+        if context.same_base_mode and record is not None:
+            if highest_cache is not None and model_id in highest_cache:
+                base_highest_versions = highest_cache[model_id]
+            else:
+                base_highest_versions = self._build_highest_local_versions_by_base(record)
+                if highest_cache is not None:
+                    highest_cache[model_id] = base_highest_versions
+            base_model = self._extract_base_model(item)
+            normalized_base = self._normalize_base_model_name(base_model)
+            threshold_version = (
+                base_highest_versions.get(normalized_base) if normalized_base else None
+            )
+            if threshold_version is None:
+                threshold_version = self._extract_version_id(item)
+            return bool(
+                record.has_update_for_base(
+                    threshold_version,
+                    base_model,
+                    hide_early_access=context.hide_early_access,
+                    hide_paid=context.hide_paid,
+                )
+            )
+        return default_flag
+
+    def _filter_update_available_items(
+        self,
+        items: List[Dict[str, Any]],
+        item_model_ids: List[Optional[int]],
+        context: _UpdateFlagContext,
+        highest_cache: Dict[int, Dict[str, int]],
+    ) -> List[Dict[str, Any]]:
+        """Filter original item refs by update flag with minimal per-item overhead."""
+        resolved_bool = (
+            {mid: bool(value) for mid, value in context.resolved.items()}
+            if context.resolved
+            else {}
+        )
+        resolved_get = resolved_bool.get
+        records = context.records
+        same_base = context.same_base_mode and bool(records)
+        result: List[Dict[str, Any]] = []
+        append = result.append
+        compute_flag = self._compute_item_update_flag
+        for item, mid in zip(items, item_model_ids):
+            if mid is None:
+                continue
+            if same_base and mid in records:
+                if compute_flag(item, context, highest_cache):
+                    append(item)
+            elif resolved_get(mid, False):
+                append(item)
+        return result
 
     @staticmethod
     def _extract_source_group_key(item: Dict[str, Any]) -> Optional[str]:
@@ -1358,6 +1674,32 @@ class BaseModelService(ABC):
 
         return {"civitai_url": None, "model_id": None, "version_id": None}
 
+    def _path_in_scanner_roots(self, file_path: str) -> Optional[bool]:
+        """Return whether *file_path* sits under a known scanner root.
+
+        Both live and configured roots count so cached models on temporarily
+        offline drives remain readable. Returns ``None`` when the scanner is a
+        lightweight stand-in that cannot supply concrete root lists.
+        """
+        if not file_path or not isinstance(file_path, str):
+            return False
+        roots: List[str] = []
+        saw_root_list = False
+        for attr in ("get_model_roots", "get_configured_model_roots"):
+            getter = getattr(self.scanner, attr, None)
+            if not callable(getter):
+                continue
+            try:
+                value = getter()
+            except Exception:
+                continue
+            if isinstance(value, (list, tuple, set)):
+                saw_root_list = True
+                roots.extend(r for r in value if isinstance(r, str) and r)
+        if not saw_root_list:
+            return None
+        return find_containing_root(file_path, roots) is not None
+
     async def get_model_metadata(self, file_path: str) -> Optional[Dict[str, Any]]:
         """Load full metadata for a single model.
 
@@ -1369,6 +1711,14 @@ class BaseModelService(ABC):
         caches fresh even when a ``.metadata.json`` file was edited outside of the
         normal save path (e.g. manually or by an external script).
         """
+        if self._path_in_scanner_roots(file_path) is False:
+            logger.debug(
+                "Refusing metadata load through %s service for path outside its roots: %s",
+                self.model_type,
+                file_path,
+            )
+            return None
+
         metadata, should_skip = await MetadataManager.load_metadata(
             file_path, self.metadata_class
         )
@@ -1499,7 +1849,7 @@ class BaseModelService(ABC):
         avatar) stays absent rather than being invented.
         """
         civitai = entry.get("civitai")
-        payload: Dict[str, Any] = dict(civitai) if isinstance(civitai, dict) else {}
+        payload: Dict[str, Any] = civitai.copy() if isinstance(civitai, dict) else {}
 
         model_section = payload.get("model")
         if isinstance(model_section, dict):
@@ -1645,15 +1995,9 @@ class BaseModelService(ABC):
         Shared by the autocomplete search and the LoRA folder index so the
         ComfyUI side filters exactly like the manager page does.
         """
-        # Auto-tags are not stored in the scanner cache — they are computed
-        # on the fly. Pre-compute them only when an auto-tag filter is
-        # active to avoid mutating cache entries unnecessarily.
-        if auto_tags:
-            from .auto_tag_service import extract_auto_tags
-
-            for item in data:
-                if not item.get("auto_tags"):
-                    item["auto_tags"] = extract_auto_tags(item)
+        # Auto-tags live in ModelCache's side table (or are computed on demand
+        # by ModelFilterSet) so cache item dicts are never mutated in place.
+        auto_tags_getter = await self._get_auto_tags_getter() if auto_tags else None
 
         criteria = FilterCriteria(
             folder=folder,
@@ -1665,6 +2009,7 @@ class BaseModelService(ABC):
             auto_tags=auto_tags,
             search_options={"recursive": recursive},
             tag_logic=tag_logic,
+            auto_tags_getter=auto_tags_getter,
         )
         filtered = self.filter_set.apply(data, criteria)
         if credit_required is not None:

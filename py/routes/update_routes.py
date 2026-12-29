@@ -1,10 +1,12 @@
 import os
 import logging
+import re
 import toml
 import zipfile
 import shutil
 import tempfile
 import asyncio
+from datetime import datetime
 from aiohttp import web, ClientError
 from typing import Any, Dict, List, cast
 
@@ -20,6 +22,69 @@ NETWORK_EXCEPTIONS = (ClientError, OSError, asyncio.TimeoutError)
 # module-level constant so tests can substitute a local repository instead of
 # hitting GitHub.
 _GIT_REMOTE_URL = 'https://github.com/willmiao/ComfyUI-Lora-Manager.git'
+
+# Nightly changelogs list the commits main is ahead of the local checkout.
+# The webui push workflow appends an artifact-only commit after source commits;
+# those carry no user-facing information and are filtered out.
+_WEBUI_BUNDLE_COMMIT_RE = re.compile(r"^chore\(webui\):\s*rebuild static bundle\b", re.IGNORECASE)
+_NIGHTLY_CHANGELOG_LIMIT = 20
+
+
+def _commit_subject(message: Any) -> str:
+    """Return the first non-empty line of a commit message."""
+    if not isinstance(message, str):
+        return ""
+    for line in message.splitlines():
+        subject = line.strip()
+        if subject:
+            return subject
+    return ""
+
+
+def _is_webui_bundle_commit(subject: str) -> bool:
+    return bool(_WEBUI_BUNDLE_COMMIT_RE.match(subject))
+
+
+def _local_checkout_contains_remote(remote_sha: str) -> bool:
+    """Return True when the local checkout already contains the remote tip commit.
+
+    GitHub's compare API cannot resolve an unpushed local commit (it returns
+    404), so when compare fails we check the local repository directly: if the
+    remote main commit is HEAD or an ancestor of HEAD, this checkout is ahead
+    of the remote and has nothing to pull.
+    """
+    if not remote_sha:
+        return False
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    plugin_root = os.path.dirname(os.path.dirname(current_dir))
+    try:
+        if not os.path.exists(os.path.join(plugin_root, '.git')):
+            return False
+        import git
+        repo = git.Repo(plugin_root)
+        local_head = repo.head.commit
+        try:
+            remote_commit = repo.commit(remote_sha)
+        except Exception:
+            return False
+        return remote_commit == local_head or repo.is_ancestor(remote_commit, local_head)
+    except Exception:
+        return False
+
+
+def _local_date_from_iso(value: Any) -> str:
+    """Format a GitHub UTC timestamp as a local YYYY-MM-DD date.
+
+    Local git commit dates use the commit's stored timezone; using the server's
+    local date for the GitHub timestamp keeps the remote "Latest main" date and
+    the local "Commit" date consistent on the same machine.
+    """
+    if not isinstance(value, str) or not value:
+        return ""
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone().strftime("%Y-%m-%d")
+    except ValueError:
+        return value[:10]
 
 # Hard upper bound (seconds) for a git network command. A cold fetch pulls the
 # full ~140 MiB history, and a stalled connection otherwise hangs forever: git
@@ -144,7 +209,55 @@ def _restore_preserved_items(plugin_root: str, backup_root: str, staged: list[st
 
 class UpdateRoutes:
     """Routes for handling plugin update checks"""
-    
+
+    @staticmethod
+    def _self_update_block_reason(plugin_root: str) -> str | None:
+        """Return an error message when in-app self-update must not touch this directory.
+
+        Normal end-user installs (clean main/master branch, detached release tag
+        checkouts or non-git ZIP installs) return None and behave as before.
+        Development checkouts (feature branches, dirty tracked source trees or
+        an explicit environment opt-out) are refused before any git or file I/O.
+        """
+        env_flag = os.environ.get('LORA_MANAGER_DISABLE_SELF_UPDATE', '').strip().lower()
+        if env_flag in ('1', 'true', 'yes', 'on'):
+            return (
+                "Self-update is disabled in this environment (LORA_MANAGER_DISABLE_SELF_UPDATE). "
+                "Please update through an installed release's in-app updater."
+            )
+
+        git_folder = os.path.join(plugin_root, '.git')
+        if not os.path.exists(git_folder):
+            # Non-git ZIP install: no local git branch/dirty tree to overwrite.
+            return None
+
+        try:
+            import git
+            repo = git.Repo(plugin_root, search_parent_directories=False)
+        except Exception as exc:
+            # Minimal/placeholder .git markers cannot be inspected safely; do not block.
+            logger.debug("Self-update git guard skipped (unreadable repository metadata): %s", exc)
+            return None
+
+        try:
+            if not repo.head.is_detached:
+                branch_name = repo.active_branch.name
+                if branch_name not in ('main', 'master'):
+                    return (
+                        f"Self-update is disabled on development git branch '{branch_name}'. "
+                        "Please update through an installed release's in-app updater."
+                    )
+            if repo.is_dirty(untracked_files=False):
+                return (
+                    "Self-update is disabled because the plugin directory has uncommitted source changes. "
+                    "Please update through an installed release's in-app updater."
+                )
+        except Exception as exc:
+            logger.warning("Self-update git guard failed to read repository state: %s", exc, exc_info=True)
+            return None
+
+        return None
+
     @staticmethod
     def setup_routes(app):
         """Register update check routes"""
@@ -175,17 +288,26 @@ class UpdateRoutes:
                     UpdateRoutes._get_nightly_version(local_hash),
                     UpdateRoutes._get_remote_version()
                 )
-                remote_version, _, behind_by, commit_date = nightly_version
-                _, changelog, releases = releases_result
+                remote_version, changelog, behind_by, commit_date, compare_ok = nightly_version
+                _, _, releases = releases_result
             else:
                 remote_version, changelog, releases = await UpdateRoutes._get_remote_version()
                 behind_by = 0
                 commit_date = ''
+                compare_ok = False
             
             # Compare versions
             if nightly:
-                # For nightly, compare commit hashes
-                update_available = UpdateRoutes._compare_nightly_versions(git_info, remote_version)
+                if compare_ok:
+                    # Git compare already tells us whether main has commits to pull.
+                    # Local commits ahead of main (status "behind", ahead_by == 0)
+                    # count as up to date; diverged counts as available if main has
+                    # commits we do not have yet.
+                    update_available = behind_by > 0
+                else:
+                    # Compare unavailable (ZIP install, unknown local hash, API
+                    # failure): fall back to comparing commit hashes.
+                    update_available = UpdateRoutes._compare_nightly_versions(git_info, remote_version)
             else:
                 # For stable, compare semantic versions
                 update_available = UpdateRoutes._compare_versions(
@@ -272,6 +394,11 @@ class UpdateRoutes:
             current_dir = os.path.dirname(os.path.abspath(__file__))
             plugin_root = os.path.dirname(os.path.dirname(current_dir))
 
+            block_reason = UpdateRoutes._self_update_block_reason(plugin_root)
+            if block_reason:
+                logger.warning("Blocked in-app self-update for %s: %s", plugin_root, block_reason)
+                return web.json_response({'success': False, 'error': block_reason}, status=403)
+
             settings_path = ensure_settings_file(logger)
             settings_backup = None
             if os.path.exists(settings_path):
@@ -335,6 +462,11 @@ class UpdateRoutes:
 
             current_dir = os.path.dirname(os.path.abspath(__file__))
             plugin_root = os.path.dirname(os.path.dirname(current_dir))
+
+            block_reason = UpdateRoutes._self_update_block_reason(plugin_root)
+            if block_reason:
+                logger.warning("Blocked in-app channel switch for %s: %s", plugin_root, block_reason)
+                return web.json_response({'success': False, 'error': block_reason}, status=403)
 
             settings_path = ensure_settings_file(logger)
             settings_backup = None
@@ -587,7 +719,7 @@ class UpdateRoutes:
                 os.remove(path)
     
     @staticmethod
-    async def _get_nightly_version(local_hash: str = "") -> tuple[str, List[str], int, str]:
+    async def _get_nightly_version(local_hash: str = "") -> tuple[str, List[str], int, str, bool]:
         repo_owner = "willmiao"
         repo_name = "ComfyUI-Lora-Manager"
 
@@ -602,17 +734,20 @@ class UpdateRoutes:
 
             if not success:
                 logger.warning("Failed to fetch GitHub commit: %s", data)
-                return "main", [], 0, ""
+                return "main", [], 0, "", False
 
             commit_payload = cast(dict[str, Any], data)
-            commit_sha = commit_payload.get('sha', '')[:7]
+            commit_full_sha = str(commit_payload.get('sha', '') or '')
+            commit_sha = commit_full_sha[:7]
             commit_message = commit_payload.get('commit', {}).get('message', '')
-            commit_date = commit_payload.get('commit', {}).get('committer', {}).get('date', '')[:10]
+            commit_date = _local_date_from_iso(commit_payload.get('commit', {}).get('committer', {}).get('date', ''))
+            tip_subject = _commit_subject(commit_message)
 
             version = f"main-{commit_sha}"
-            changelog = [commit_message] if commit_message else []
-
+            changelog: List[str] = []
             behind_by = 0
+            compare_ok = False
+
             if local_hash and local_hash not in ('unknown', 'stable'):
                 compare_url = (
                     f"https://api.github.com/repos/{repo_owner}/{repo_name}"
@@ -624,20 +759,57 @@ class UpdateRoutes:
                 )
                 if c_ok:
                     compare_payload = cast(dict[str, Any], c_data)
-                    if compare_payload.get('status') in ('ahead', 'diverged'):
-                        behind_by = compare_payload.get('ahead_by', 0)
-                    else:
-                        behind_by = compare_payload.get('behind_by', 0)
+                    status = compare_payload.get('status')
+                    # In compare/{local}...main, main is the head. Only
+                    # status='ahead'/'diverged' means main has commits to pull;
+                    # 'identical' or 'behind' (local checkout ahead of main)
+                    # means there is nothing to update.
+                    if status in ('ahead', 'diverged'):
+                        behind_by = int(compare_payload.get('ahead_by') or 0)
+                        compare_ok = True
+                    elif status in ('identical', 'behind'):
+                        behind_by = 0
+                        compare_ok = True
 
-            return version, changelog, behind_by, commit_date
+                    if behind_by > 0:
+                        raw_commits = compare_payload.get('commits')
+                        subjects: List[str] = []
+                        if isinstance(raw_commits, list):
+                            for entry in raw_commits:
+                                if not isinstance(entry, dict):
+                                    continue
+                                commit = entry.get('commit')
+                                if not isinstance(commit, dict):
+                                    continue
+                                subject = _commit_subject(commit.get('message'))
+                                if subject:
+                                    subjects.append(subject)
+                        elif tip_subject:
+                            # Compare responses normally include the commits;
+                            # fall back to the tip subject when only counts are present.
+                            subjects = [tip_subject]
+
+                        meaningful = [s for s in subjects if not _is_webui_bundle_commit(s)]
+                        if meaningful:
+                            # Newest first, capped so a long backlog stays scannable.
+                            changelog = list(reversed(meaningful))[:_NIGHTLY_CHANGELOG_LIMIT]
+
+            if not compare_ok and _local_checkout_contains_remote(commit_full_sha):
+                # Unpushed local commit(s) on top of the remote tip: GitHub
+                # cannot compare an unknown local SHA, but the local checkout
+                # already contains everything on main.
+                behind_by = 0
+                compare_ok = True
+
+            return version, changelog, behind_by, commit_date, compare_ok
 
         except NETWORK_EXCEPTIONS as e:
             logger.warning("Unable to reach GitHub for nightly version: %s", e)
-            return "main", [], 0, ""
+            return "main", [], 0, "", False
         except Exception as e:
-            logger.error("Error fetching nightly version: %s", e, exc_info=True)
-            return "main", [], 0, ""
-    
+            logger.error(f"Error fetching nightly version: {e}", exc_info=True)
+            return "main", [], 0, "", False
+
     @staticmethod
     def _compare_nightly_versions(local_git_info: Dict[str, str], remote_version: str) -> bool:
         """

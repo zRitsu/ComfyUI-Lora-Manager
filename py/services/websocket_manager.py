@@ -119,8 +119,14 @@ class WebSocketManager:
         if 'details' not in payload:
             payload['details'] = 'Processing...'
 
-        key = self._get_init_progress_key(payload)
-        self._last_init_progress[key] = dict(payload)
+        # `scan_started` is a one-shot multi-tab event, not scanner state.
+        # Caching it under `global` would replay it on every future WS connect
+        # and make late-joining clients think a fresh scan just started.
+        if payload.get('stage') == 'scan_started':
+            self._last_init_progress.pop('global', None)
+        else:
+            key = self._get_init_progress_key(payload)
+            self._last_init_progress[key] = dict(payload)
 
         if not self._init_websockets:
             return
@@ -156,6 +162,10 @@ class WebSocketManager:
         if scanner_type:
             return f'scanner:{scanner_type}'
         return 'global'
+
+    def get_init_progress_snapshot(self) -> Dict[str, Dict[str, Any]]:
+        """Return a copy of cached last init-progress frames keyed by cache key."""
+        return {key: dict(payload) for key, payload in self._last_init_progress.items()}
 
     async def broadcast_download_progress(self, download_id: str, data: Dict[str, Any]):
         """Send progress update to specific download client"""
@@ -234,7 +244,8 @@ class WebSocketManager:
         self._recipe_rematch_progress = data
         
         # Broadcast via WebSocket
-        await self.broadcast(data)
+        # Clients read frames without a type as metadata fetch progress
+        await self.broadcast({"type": "recipe_rematch_progress", **data})
     
     def get_recipe_rematch_progress(self) -> Optional[Dict[str, Any]]:
         """Get current recipe rematch progress"""
@@ -338,4 +349,3 @@ class WebSocketManager:
 
 # Global instance
 ws_manager = WebSocketManager()
-

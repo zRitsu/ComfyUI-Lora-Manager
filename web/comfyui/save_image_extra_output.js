@@ -89,20 +89,96 @@ function applyTextReplacements(value) {
   });
 }
 
+/**
+ * Widget order of earlier node versions, keyed by how many values they saved.
+ * Workflows store widget values by position, so every widget that was inserted
+ * between two others shifted the values of the workflows saved before it.
+ */
+const LEGACY_WIDGET_ORDER = {
+  6: ["filename_prefix", "file_format", "lossless_webp", "quality",
+    "embed_workflow", "add_counter_to_filename"],
+  7: ["filename_prefix", "file_format", "lossless_webp", "quality",
+    "embed_workflow", "save_with_metadata", "add_counter_to_filename"],
+  8: ["filename_prefix", "file_format", "lossless_webp", "quality",
+    "embed_workflow", "save_with_metadata", "add_counter_to_filename",
+    "save_as_recipe"],
+  10: ["filename_prefix", "file_format", "lossless_webp", "quality",
+    "webp_method", "jpeg_subsampling", "embed_workflow", "save_with_metadata",
+    "add_counter_to_filename", "save_as_recipe"],
+};
+
+/** Defaults of the widgets that were added after the first of those versions. */
+const ADDED_WIDGET_DEFAULTS = {
+  webp_method: 6,
+  jpeg_subsampling: 0,
+  save_with_metadata: true,
+  add_loras_to_prompt: false,
+  save_as_recipe: false,
+};
+
+/** Hand the values of a workflow saved by an earlier version to the right widgets. */
+function restoreLegacyWidgetValues(node, info) {
+  const values = info?.widgets_values;
+  const order = Array.isArray(values) && LEGACY_WIDGET_ORDER[values.length];
+  if (order) {
+    const saved =
+      info.widgets_values_named ??
+      Object.fromEntries(order.map((name, i) => [name, values[i]]));
+    for (const widget of node.widgets ?? []) {
+      const value = saved[widget.name] ?? ADDED_WIDGET_DEFAULTS[widget.name];
+      if (value !== undefined) widget.value = value;
+    }
+  }
+
+  // A workflow that was loaded shifted and then saved again has the current
+  // number of values, but booleans in these two number widgets.
+  for (const name of ["webp_method", "jpeg_subsampling"]) {
+    const widget = getWidgetByName(node, name);
+    if (typeof widget?.value === "boolean") {
+      widget.value = ADDED_WIDGET_DEFAULTS[name];
+    }
+  }
+}
+
+/** Show the settings that belong to the selected save format. */
+function updateFormatConditional(node) {
+  const fmt = getWidgetByName(node, "file_format")?.value;
+  const webpMethodWidget = getWidgetByName(node, "webp_method");
+  const jpegSubWidget = getWidgetByName(node, "jpeg_subsampling");
+  if (webpMethodWidget) {
+    webpMethodWidget.disabled = fmt !== "webp";
+    webpMethodWidget.hidden = fmt !== "webp";
+  }
+  if (jpegSubWidget) {
+    jpegSubWidget.disabled = fmt !== "jpeg";
+    jpegSubWidget.hidden = fmt !== "jpeg";
+  }
+}
+
 app.registerExtension({
   name: "LoraManager.SaveImageExtraOutput",
 
   async beforeRegisterNodeDef(nodeType, nodeData) {
-    if (nodeData.name !== "Save Image (LoraManager)") {
+    if (
+      !["Save Image (LoraManager)", "Save Video (LoraManager)"].includes(
+        nodeData.name
+      )
+    ) {
       return;
     }
+
+    chainCallback(nodeType.prototype, "onConfigure", function (info) {
+      restoreLegacyWidgetValues(this, info);
+      // Saved values restore the format after node creation; show its options.
+      updateFormatConditional(this);
+    });
 
     chainCallback(nodeType.prototype, "onNodeCreated", function () {
       // Find the filename_prefix widget
       const widget = getWidgetByName(this, "filename_prefix");
       if (!widget) {
         console.warn(
-          "[Save Image (LoraManager)] filename_prefix widget not found"
+          `[${nodeData.name}] filename_prefix widget not found`
         );
         return;
       }
@@ -114,30 +190,17 @@ app.registerExtension({
 
       // --- Conditional widget visibility for webp_method / jpeg_subsampling ---
       const formatWidget = getWidgetByName(this, "file_format");
-      const webpMethodWidget = getWidgetByName(this, "webp_method");
-      const jpegSubWidget = getWidgetByName(this, "jpeg_subsampling");
+      const node = this;
 
-      function updateFormatConditional() {
-        const fmt = formatWidget?.value;
-        if (webpMethodWidget) {
-          webpMethodWidget.disabled = fmt !== "webp";
-          webpMethodWidget.hidden = fmt !== "webp";
-        }
-        if (jpegSubWidget) {
-          jpegSubWidget.disabled = fmt !== "jpeg";
-          jpegSubWidget.hidden = fmt !== "jpeg";
-        }
-      }
-
-      // Set initial state
-      updateFormatConditional();
+      // Set initial state; loaded workflows refresh it again in onConfigure
+      updateFormatConditional(node);
 
       // Watch for format changes
       if (formatWidget) {
         const origCallback = formatWidget.callback;
         formatWidget.callback = function (value) {
           origCallback?.call(this, value);
-          updateFormatConditional();
+          updateFormatConditional(node);
         };
       }
     });

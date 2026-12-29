@@ -41,7 +41,15 @@ from ...services.use_cases.bulk_metadata_refresh_use_case import (
     count_fetch_candidates,
 )
 from ...services.model_lifecycle_service import delete_model_artifacts
-from ...services.settings_manager import get_settings_manager
+from ...services.settings_manager import _get_supported_base_models, get_settings_manager
+from ...services.settings_validation import (
+    validate_base_model_path_mappings,
+    validate_download_root_rules,
+    validate_filename_templates,
+    validate_path_templates,
+    validate_priority_tags,
+)
+from ...utils.root_paths import normalize_root_identity
 from ...services.first_run_manager import get_first_run_manager
 from ...services.websocket_manager import ws_manager
 from ...services.downloader import get_downloader
@@ -764,6 +772,7 @@ class HealthCheckHandler:
             "workflow": ServiceRegistry.get_workflow_scanner,
             "recipe": ServiceRegistry.get_recipe_scanner,
         }
+        self._uses_default_getters = scanner_getters is None
         self._first_run_manager = first_run_manager
 
     def _active_scanner_getters(
@@ -803,6 +812,8 @@ class HealthCheckHandler:
         completion semantics; without it every active scanner must be done.
         Omits pageType so every page accepts the update.
         """
+        scanner_states = await self._collect_scanner_states()
+
         if (
             self._first_run_manager is not None
             and self._first_run_manager.is_awaiting_first_scan()
@@ -810,6 +821,9 @@ class HealthCheckHandler:
             return web.json_response(
                 {
                     "status": "awaiting_first_scan",
+                    "awaiting_first_scan": True,
+                    "initial_scan_completed": False,
+                    "scanners": scanner_states,
                     "details": "Waiting for the initial scan to be confirmed.",
                 }
             )
@@ -849,6 +863,9 @@ class HealthCheckHandler:
             return web.json_response(
                 {
                     "status": "initializing",
+                    "awaiting_first_scan": False,
+                    "initial_scan_completed": True,
+                    "scanners": scanner_states,
                     "stage": "processing",
                     "details": "Initializing: " + ", ".join(pending),
                 }
@@ -857,16 +874,108 @@ class HealthCheckHandler:
             return web.json_response(
                 {
                     "status": "error",
+                    "awaiting_first_scan": False,
+                    "initial_scan_completed": bool(
+                        get_settings_manager().get("initial_scan_completed", False)
+                    ),
+                    "scanners": scanner_states,
                     "details": "Initialization failed: " + "; ".join(errors),
                 }
             )
         return web.json_response(
             {
                 "status": "complete",
+                "awaiting_first_scan": False,
+                "initial_scan_completed": bool(
+                    get_settings_manager().get("initial_scan_completed", False)
+                ),
+                "scanners": scanner_states,
                 "progress": 100,
                 "details": "Initialization complete",
             }
         )
+
+    async def _collect_scanner_states(self) -> Dict[str, Dict[str, Any]]:
+        """Return structured per-scanner readiness for the SPA startup gate.
+
+        Top-level ``status`` keeps its legacy ``?page=`` semantics untouched;
+        this map always spans every active scanner so the SPA can unlock
+        modules individually as their caches become ready.
+        """
+        getters: Dict[str, Callable[[], Awaitable[Any]]] = dict(
+            self._active_scanner_getters()
+        )
+        settings = get_settings_manager()
+        if self._uses_default_getters and settings.is_wildcards_enabled():
+            async def _wildcard_getter():
+                return await ServiceRegistry.get_wildcard_scanner()
+
+            getters.setdefault("wildcard", _wildcard_getter)
+
+        snapshot_fn = getattr(ws_manager, "get_init_progress_snapshot", None)
+        progress_snapshot: Mapping[str, Any] = (
+            snapshot_fn() if callable(snapshot_fn) else {}
+        )
+
+        states: Dict[str, Dict[str, Any]] = {}
+        for name, getter in getters.items():
+            page_type = (
+                "recipes" if name == "recipe" else PAGE_TYPE_MAP.get(name, name)
+            )
+            entry: Dict[str, Any] = {
+                "pageType": page_type,
+                "ready": False,
+                "state": "pending",
+                "initializing": False,
+            }
+            states[name] = entry
+            try:
+                scanner = await getter()
+            except Exception:
+                continue
+
+            is_initializing = getattr(scanner, "is_initializing", None)
+            busy = (
+                bool(is_initializing())
+                if callable(is_initializing)
+                else bool(getattr(scanner, "_is_initializing", False))
+            )
+            init_error = getattr(scanner, "_init_error", None)
+            if busy:
+                entry["state"] = "initializing"
+                entry["initializing"] = True
+            elif init_error:
+                entry["state"] = "error"
+                entry["error"] = str(init_error)
+            elif getattr(scanner, "_cache", None) is None:
+                entry["state"] = "pending"
+            else:
+                entry["state"] = "ready"
+                entry["ready"] = True
+
+            frame = progress_snapshot.get(f"page:{page_type}")
+            if not isinstance(frame, Mapping):
+                frame = next(
+                    (
+                        item
+                        for item in progress_snapshot.values()
+                        if isinstance(item, Mapping)
+                        and item.get("scanner_type") == name
+                    ),
+                    None,
+                )
+            if isinstance(frame, Mapping):
+                for field in (
+                    "stage",
+                    "progress",
+                    "processed",
+                    "total",
+                    "bytes_done",
+                    "bytes_total",
+                ):
+                    if frame.get(field) is not None:
+                        entry[field] = frame[field]
+        return states
 
     async def get_metadata_fetch_candidates(
         self, request: web.Request
@@ -944,6 +1053,47 @@ class FirstRunHandler:
         except Exception as exc:  # pragma: no cover - defensive guard
             logger.error(
                 "Error starting first scan: %s", exc, exc_info=True
+            )
+            return web.json_response(
+                {"success": False, "error": str(exc)}, status=500
+            )
+        return web.json_response({"success": True, **result})
+
+    async def resume_initial_scan(self, request: web.Request) -> web.Response:
+        """POST /api/lm/initial-scan/resume — run deferred or failed init scans."""
+        data: Dict[str, Any] = {}
+        if request.method == "POST":
+            try:
+                body = await request.json()
+                if isinstance(body, dict):
+                    data.update(body)
+            except Exception:
+                pass
+        raw_targets = data.get("scanners", request.query.get("scanners"))
+        targets: Optional[list[str]] = None
+        if raw_targets is not None:
+            if isinstance(raw_targets, str):
+                raw_targets = [
+                    part.strip() for part in raw_targets.split(",") if part.strip()
+                ]
+            if not isinstance(raw_targets, list) or not all(
+                isinstance(item, str) for item in raw_targets
+            ):
+                return web.json_response(
+                    {"success": False, "error": "scanners must be a list of strings"},
+                    status=400,
+                )
+            targets = raw_targets
+
+        try:
+            result = await self._manager.resume_initial_scan(targets=targets)
+        except ValueError as exc:
+            return web.json_response(
+                {"success": False, "error": str(exc)}, status=400
+            )
+        except Exception as exc:  # pragma: no cover - defensive guard
+            logger.error(
+                "Error resuming initial scan: %s", exc, exc_info=True
             )
             return web.json_response(
                 {"success": False, "error": str(exc)}, status=500
@@ -1878,6 +2028,15 @@ class SettingsHandler:
             response_data["huggingface_api_key_set"] = bool(raw_hf_key)
             raw_llm_key = self._settings.get("llm_api_key")
             response_data["llm_api_key_set"] = bool(raw_llm_key)
+            try:
+                from ...services.llm_service import LLMService
+
+                response_data["llm_configured"] = bool(
+                    LLMService(self._settings).is_configured()
+                )
+            except Exception as llm_check_error:
+                logger.debug("Could not evaluate llm_configured: %s", llm_check_error)
+                response_data["llm_configured"] = False
             response_data["proxy_password_set"] = bool(
                 self._settings.get("proxy_password")
             )
@@ -1981,21 +2140,44 @@ class SettingsHandler:
             data = await request.json()
             proxy_changed = False
 
+            # Validate the entire batch before mutating any setting so a later
+            # invalid field cannot leave earlier fields partially written.
             for key, value in data.items():
                 if value == self._settings.get(key):
                     continue
-
                 if key == "example_images_path" and value:
                     validation_error = self._validate_example_images_path(value)
                     if validation_error:
                         return web.json_response(
                             {"success": False, "error": validation_error}
                         )
-
                 if key == "update_channel" and value not in ("release", "nightly"):
                     return web.json_response(
                         {"success": False, "error": "update_channel must be 'release' or 'nightly'"}
                     )
+                structured_error: str | None = None
+                if key == "download_filename_templates":
+                    structured_error = validate_filename_templates(value)
+                elif key == "download_path_templates":
+                    structured_error = validate_path_templates(value)
+                elif key == "base_model_path_mappings":
+                    structured_error = validate_base_model_path_mappings(value)
+                elif key == "priority_tags":
+                    structured_error = validate_priority_tags(value)
+                elif key == "download_root_rules":
+                    structured_error = validate_download_root_rules(
+                        value,
+                        self._allowed_roots_getter_for_rules(),
+                        supported_base_models=_get_supported_base_models(),
+                    )
+                if structured_error:
+                    return web.json_response(
+                        {"success": False, "error": structured_error}
+                    )
+
+            for key, value in data.items():
+                if value == self._settings.get(key):
+                    continue
 
                 if value == "__DELETE__" and key in (
                     "proxy_username",
@@ -2060,6 +2242,24 @@ class SettingsHandler:
                 {"success": False, "error": str(exc), "models": []},
                 status=500,
             )
+
+    def _allowed_roots_getter_for_rules(self) -> Callable[[str], set[str]]:
+        getter = getattr(self._settings, "_get_allowed_roots", None)
+        if callable(getter):
+            return lambda model_key: set(getter(model_key))
+
+        def fallback(model_key: str) -> set[str]:
+            base_map = self._settings.get("folder_paths", {}) or {}
+            extra_map = self._settings.get("extra_folder_paths", {}) or {}
+            paths: list[str] = []
+            for mp in (base_map, extra_map):
+                if hasattr(mp, "get"):
+                    raw = mp.get(model_key) or []
+                    if isinstance(raw, list):
+                        paths.extend(str(p) for p in raw if isinstance(p, str))
+            return {normalize_root_identity(p) for p in paths if p.strip()}
+
+        return fallback
 
     def _validate_example_images_path(self, folder_path: str) -> str | None:
         if not os.path.exists(folder_path):
@@ -5622,6 +5822,7 @@ class MiscHandlerSet:
             # First-run welcome page handlers
             "get_first_run_info": self.first_run.get_first_run_info,
             "start_first_scan": self.first_run.start_first_scan,
+            "resume_initial_scan": self.first_run.resume_initial_scan,
             # Base model handlers
             "get_base_models": self.base_model.get_base_models,
             "refresh_base_models": self.base_model.refresh_base_models,

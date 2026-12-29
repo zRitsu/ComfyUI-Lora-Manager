@@ -1,0 +1,88 @@
+import { reactive, ref } from 'vue'
+
+export interface BatchDownloadResultItem {
+  key: string
+  downloadId?: string
+  label: string
+  ok: boolean
+  cancelled: boolean
+  error?: string
+  earlyAccess?: boolean
+  sourceUrl?: string
+  skipped?: boolean
+  /** Original job spec so Retry failed can re-run without wizard state. */
+  retryJob: DownloadJobSpec
+}
+
+export interface DownloadJobSpec {
+  key: string
+  label: string
+  endpoint: 'civitai' | 'source'
+  body: Record<string, unknown>
+  earlyAccessUrl?: string
+  sourceUrl?: string
+}
+
+export interface BatchDownloadSummary {
+  total: number
+  succeeded: number
+  failed: number
+  cancelled: number
+  skipped?: number
+  results: BatchDownloadResultItem[]
+}
+
+/** App-wide singleton UI state for download wizard, batch summary and task center. */
+export const downloadWizardState = reactive({
+  open: false,
+  initialUrls: '',
+  initialFolder: '',
+  autoAdvance: '' as '' | 'review' | 'files' | 'destination',
+  skipFileStep: false as boolean,
+  initialModelName: '' as string,
+  openWithUrls(urls: string, folder = '', target?: 'review' | 'files' | 'destination') {
+    this.initialUrls = urls
+    this.initialFolder = folder
+    this.autoAdvance = target || ''
+    this.skipFileStep = false
+    this.initialModelName = ''
+    this.open = true
+  },
+  openForVersion(url: string, folder = '', target: 'review' | 'files' | 'destination' = 'review', modelName = '') {
+    this.initialUrls = url
+    this.initialFolder = folder
+    this.autoAdvance = target
+    this.skipFileStep = false
+    this.initialModelName = modelName
+    this.open = true
+  },
+  openMultiVersions(urls: string | string[], folder = '', modelName = '') {
+    this.initialUrls = Array.isArray(urls) ? urls.join('\n') : urls
+    this.initialFolder = folder
+    this.autoAdvance = 'destination'
+    this.skipFileStep = true
+    this.initialModelName = modelName
+    this.open = true
+  },
+  close() {
+    this.open = false
+    this.autoAdvance = ''
+    this.skipFileStep = false
+    this.initialModelName = ''
+  },
+})
+
+export const batchSummaryState = reactive({
+  open: false,
+  summary: null as BatchDownloadSummary | null,
+  running: false,
+  openSummary(summary: BatchDownloadSummary) {
+    this.summary = summary
+    this.open = true
+  },
+  close() {
+    this.open = false
+  },
+})
+
+export const taskCenterState = ref(false)

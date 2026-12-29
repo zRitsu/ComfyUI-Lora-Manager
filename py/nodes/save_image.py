@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import re
@@ -11,6 +12,7 @@ from ..metadata_collector.metadata_processor import MetadataProcessor
 from ..metadata_collector import get_metadata
 from ..utils.constants import CARD_PREVIEW_WIDTH
 from ..utils.exif_utils import ExifUtils
+from ..utils.file_utils import _calculate_sha256_sync
 from ..utils.utils import calculate_recipe_fingerprint, sanitize_folder_name
 from .utils import parse_lora_syntax
 from PIL import Image, PngImagePlugin
@@ -195,6 +197,12 @@ EMBEDDING_AIR_TYPE = "embedding"
 logger = logging.getLogger(__name__)
 
 
+@functools.lru_cache(maxsize=32)
+def _cached_sha256(path: str, _mtime_ns: int, _size: int) -> str:
+    """Hash a file once; mtime and size only invalidate the cache entry."""
+    return _calculate_sha256_sync(path)
+
+
 class SaveImageLM:
     NAME = "Save Image (LoraManager)"
     CATEGORY = "Lora Manager/utils"
@@ -210,6 +218,8 @@ class SaveImageLM:
     # Add pattern format regex for filename substitution
     pattern_format = re.compile(r"(%[^%]+%)")
 
+    # Workflows store widget values by position: add new widgets at the end, or
+    # extend LEGACY_WIDGET_ORDER in web/comfyui/save_image_extra_output.js.
     @classmethod
     def INPUT_TYPES(cls):
         return {
@@ -219,7 +229,7 @@ class SaveImageLM:
                     "STRING",
                     {
                         "default": "ComfyUI",
-                        "tooltip": "Base filename for saved images. Supports format patterns like %seed%, %width%, %height%, %model%, etc.",
+                        "tooltip": "Base filename for saved images. Supports format patterns like %seed%, %width%, %height%, %model%, %loras%, etc.",
                     },
                 ),
                 "file_format": (
@@ -329,6 +339,19 @@ class SaveImageLM:
                 return hash_value
 
         return None
+
+    @staticmethod
+    def _get_vae_hash(vae_name: str) -> str:
+        """Return the short hash of a VAE file, or "" for built-in or missing ones."""
+        try:
+            path = folder_paths.get_full_path("vae", vae_name)
+            if not path:
+                return ""
+            stat = os.stat(path)
+            return _cached_sha256(path, stat.st_mtime_ns, stat.st_size)[:10]
+        except OSError as e:
+            logger.warning("Could not hash the VAE: %s", e)
+            return ""
 
     def get_checkpoint_hash(self, checkpoint_path):
         """Get the checkpoint hash from cache"""
@@ -594,6 +617,21 @@ class SaveImageLM:
                 params.append(f"Clip skip: {abs(int(clip_skip))}")
             except (ValueError, TypeError):
                 pass
+        if metadata_dict.get("denoising_strength"):
+            params.append(f"Denoising strength: {metadata_dict['denoising_strength']}")
+        vae = metadata_dict.get("vae")
+        if vae:
+            vae_hash = self._get_vae_hash(vae)
+            if vae_hash:
+                params.append(f"VAE hash: {vae_hash}")
+            params.append(f"VAE: {os.path.basename(vae)}")
+        for label, key in (
+            ("Text encoder", "text_encoder"),
+            ("Weight dtype", "weight_dtype"),
+            ("Shift", "shift"),
+        ):
+            if metadata_dict.get(key):
+                params.append(f"{label}: {metadata_dict[key]}")
         # Tells Civitai which Tool generated the image. Emitted before
         # additional_data on purpose: duplicate detail keys are last-one-wins,
         # so a user-supplied `engine:` in additional_data still overrides this.
@@ -671,6 +709,15 @@ class SaveImageLM:
                     length = int(parts[1])
                     model = model[:length]
                 filename = filename.replace(segment, model)
+            elif key == "loras":
+                names = [
+                    sanitize_folder_name(re.split(r"[\\/]", entry["name"])[-1])
+                    for entry in parse_lora_syntax(metadata_dict.get("loras") or "")
+                ]
+                loras = "+".join(dict.fromkeys(names))
+                if len(parts) >= 2:
+                    loras = loras[: int(parts[1])]
+                filename = filename.replace(segment, loras.strip())
             elif key == "date":
                 from datetime import datetime
 
@@ -779,6 +826,7 @@ class SaveImageLM:
 
         return {
             "type": "checkpoint",
+            "sub_type": checkpoint_info.get("sub_type") or "checkpoint",
             "modelId": civitai_model.get("id", 0),
             "modelVersionId": civitai.get("id", 0),
             "name": civitai_model.get("name")

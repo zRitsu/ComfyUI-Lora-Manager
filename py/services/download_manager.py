@@ -47,7 +47,13 @@ from ..utils.paid_access import (
 from ..utils.file_utils import calculate_sha256, calculate_autov3, detect_media_extension, reconcile_media_extension
 from ..utils.root_paths import is_same_or_child_path
 from ..utils.preview_selection import resolve_mature_threshold, select_preview_media
-from ..utils.utils import calculate_filename_for_model, decode_percent_encoded_filename, fit_stem_to_path_budget, sanitize_folder_name
+from ..utils.utils import (
+    calculate_filename_for_model,
+    decode_percent_encoded_filename,
+    fit_stem_to_path_budget,
+    sanitize_folder_name,
+    sanitize_priority_tag_path,
+)
 from ..utils.exif_utils import ExifUtils
 from ..utils.metadata_manager import MetadataManager
 from ..utils.sidecar_paths import get_metadata_path, get_preview_dir, get_preview_path
@@ -181,6 +187,63 @@ def _generation_only_response() -> Dict[str, Any]:
 class _PathSlot:
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     refs: int = 0
+
+
+def calculate_download_relative_path(
+    settings_manager: Any, version_info: Dict[str, Any], model_type: str = "lora"
+) -> str:
+    """Resolve template-relative subfolder using the same rules as real downloads."""
+    path_template = settings_manager.get_download_path_template(model_type)
+    if not path_template:
+        return ""
+
+    base_model = version_info.get("baseModel", "")
+    creator_info = version_info.get("creator")
+    if creator_info and isinstance(creator_info, dict):
+        author = creator_info.get("username") or "Anonymous"
+    else:
+        author = "Anonymous"
+
+    base_model_mappings = settings_manager.get("base_model_path_mappings", {})
+    mapped_base_model = base_model_mappings.get(base_model, base_model)
+    model_info = version_info.get("model") or {}
+    model_tags = model_info.get("tags") or version_info.get("modelTags", [])
+    tag_resolution = settings_manager.resolve_tag_for_model(model_tags, model_type)
+    first_tag = tag_resolution.value or "no tags"
+
+    if tag_resolution.is_priority:
+        first_tag = sanitize_priority_tag_path(
+            first_tag, max_length=MAX_PATH_TAG_LENGTH
+        )
+    else:
+        first_tag = sanitize_folder_name(
+            first_tag, max_length=MAX_PATH_TAG_LENGTH
+        )
+
+    formatted_path = path_template
+    formatted_path = formatted_path.replace("{base_model}", mapped_base_model)
+    formatted_path = formatted_path.replace("{first_tag}", first_tag)
+    formatted_path = formatted_path.replace("{author}", author)
+    formatted_path = formatted_path.replace(
+        "{model_name}",
+        sanitize_folder_name(
+            model_info.get("name", ""), max_length=MAX_FOLDER_NAME_LENGTH
+        ),
+    )
+    formatted_path = formatted_path.replace(
+        "{version_name}",
+        sanitize_folder_name(
+            version_info.get("name", ""), max_length=MAX_FOLDER_NAME_LENGTH
+        ),
+    )
+
+    if model_type == "embedding":
+        formatted_path = formatted_path.replace(" ", "_")
+
+    formatted_path = formatted_path.lstrip("/")
+    while "//" in formatted_path:
+        formatted_path = formatted_path.replace("//", "/")
+    return formatted_path.rstrip("/")
 
 
 class DownloadManager:
@@ -1154,6 +1217,44 @@ class DownloadManager:
                     control_path,
                     exc,
                 )
+
+    async def _is_target_file_complete(
+        self,
+        save_path: str,
+        metadata,
+        download_id: Optional[str] = None,
+    ) -> bool:
+        """Check whether ``save_path`` on disk already holds the complete file.
+
+        Uses the CivitAI SHA256 when available so a transfer failure (for
+        example aria2 error 13 when a concurrent writer finished and removed
+        the ``.aria2`` control file) is not reported as a failed download of a
+        perfectly good file.  Falls back to an exact ``total_bytes`` size check
+        only when no ``.aria2`` control file indicates an unfinished download.
+        """
+        if not save_path or not os.path.isfile(save_path):
+            return False
+
+        expected_sha256 = (getattr(metadata, "sha256", "") or "").strip().lower()
+        if expected_sha256:
+            try:
+                actual_sha256 = await calculate_sha256(save_path)
+            except Exception as exc:
+                logger.debug("Failed to hash existing target %s: %s", save_path, exc)
+                return False
+            return bool(actual_sha256) and actual_sha256.lower() == expected_sha256
+
+        if os.path.exists(f"{save_path}.aria2"):
+            return False
+
+        info = self._active_downloads.get(download_id) if download_id else None
+        total_bytes = info.get("total_bytes") if isinstance(info, dict) else None
+        if isinstance(total_bytes, (int, float)) and total_bytes > 0:
+            try:
+                return os.path.getsize(save_path) == int(total_bytes)
+            except OSError:
+                return False
+        return False
 
     async def _cleanup_cancelled_download_files(
         self,
@@ -2841,84 +2942,10 @@ class DownloadManager:
     def _calculate_relative_path(
         self, version_info: Dict[str, Any], model_type: str = "lora"
     ) -> str:
-        """Calculate relative path using template from settings
-
-        Args:
-            version_info: Version info from Civitai API
-            model_type: Type of model ('lora', 'checkpoint', 'embedding')
-
-        Returns:
-            Relative path string
-        """
-        # Get path template from settings for specific model type
-        settings_manager = get_settings_manager()
-        path_template = settings_manager.get_download_path_template(model_type)
-
-        # If template is empty, return empty path (flat structure)
-        if not path_template:
-            return ""
-
-        # Get base model name
-        base_model = version_info.get("baseModel", "")
-
-        # Get author from creator data
-        creator_info = version_info.get("creator")
-        if creator_info and isinstance(creator_info, dict):
-            author = creator_info.get("username") or "Anonymous"
-        else:
-            author = "Anonymous"
-
-        # Apply mapping if available
-        base_model_mappings = settings_manager.get("base_model_path_mappings", {})
-        mapped_base_model = base_model_mappings.get(base_model, base_model)
-
-        model_info = version_info.get("model") or {}
-
-        # Get model tags
-        model_tags = model_info.get("tags", [])
-
-        first_tag = settings_manager.resolve_priority_tag_for_model(
-            model_tags, model_type
+        """Calculate relative path using template from settings."""
+        return calculate_download_relative_path(
+            get_settings_manager(), version_info, model_type
         )
-
-        if not first_tag:
-            first_tag = "no tags"  # Default if no tags available
-
-        # Tags come straight from CivitAI, so sanitize the value before it
-        # becomes a path segment and cap its length (#1119).
-        first_tag = sanitize_folder_name(first_tag, max_length=MAX_PATH_TAG_LENGTH)
-
-        # Format the template with available data
-        formatted_path = path_template
-        formatted_path = formatted_path.replace("{base_model}", mapped_base_model)
-        formatted_path = formatted_path.replace("{first_tag}", first_tag)
-        formatted_path = formatted_path.replace("{author}", author)
-        formatted_path = formatted_path.replace(
-            "{model_name}",
-            sanitize_folder_name(
-                model_info.get("name", ""), max_length=MAX_FOLDER_NAME_LENGTH
-            ),
-        )
-        formatted_path = formatted_path.replace(
-            "{version_name}",
-            sanitize_folder_name(
-                version_info.get("name", ""), max_length=MAX_FOLDER_NAME_LENGTH
-            ),
-        )
-
-        if model_type == "embedding":
-            formatted_path = formatted_path.replace(" ", "_")
-
-        # Sanitize the resolved path to prevent path traversal:
-        # - Strip leading slashes (prevents os.path.join from treating path as absolute)
-        # - Collapse double slashes from empty placeholder substitutions
-        # - Strip trailing slashes for cleanliness
-        formatted_path = formatted_path.lstrip("/")
-        while "//" in formatted_path:
-            formatted_path = formatted_path.replace("//", "/")
-        formatted_path = formatted_path.rstrip("/")
-
-        return formatted_path
 
     @contextlib.asynccontextmanager
     async def _exclusive_target_slot(self, target_key: str):
@@ -2938,8 +2965,10 @@ class DownloadManager:
                     _ = self._path_slots.pop(target_key, None)
 
     def _target_slot_key(self, save_dir: str, metadata) -> str:
-        return os.path.abspath(
-            os.path.join(save_dir, os.path.basename(metadata.file_path))
+        return os.path.normcase(
+            os.path.abspath(
+                os.path.join(save_dir, os.path.basename(metadata.file_path))
+            )
         )
 
     async def _execute_download(
@@ -3177,52 +3206,83 @@ class DownloadManager:
                 if download_id and download_id in self._active_downloads:
                     self._active_downloads[download_id]["status"] = "downloading"
             last_error = None
-            for download_url in download_urls:
-                download_url = normalize_civitai_download_url(download_url)
-                if download_url is None:
-                    continue
-                use_auth = download_url.startswith(CIVITAI_DOWNLOAD_URL_PREFIXES)
-                if transfer_backend == "aria2" and download_id:
-                    await self._persist_aria2_state(
-                        download_id,
-                        extra={
-                            "status": self._active_downloads.get(download_id, {}).get(
-                                "status", "downloading"
-                            ),
-                            "save_path": save_path,
-                            "file_path": save_path,
-                            "url": download_url,
-                        },
-                    )
-                success, result = await self._download_model_file(
-                    download_url,
+            transfer_succeeded = False
+            if not os.path.exists(f"{save_path}.aria2") and (
+                await self._is_target_file_complete(save_path, metadata, download_id)
+            ):
+                logger.info(
+                    "Target file already verified on disk, skipping download: %s",
                     save_path,
-                    backend=transfer_backend,
-                    progress_callback=lambda progress, snapshot=None: (
-                        self._handle_download_progress(
-                            progress,
-                            progress_callback,
-                            snapshot,
-                        )
-                    ),
-                    use_auth=use_auth,
-                    download_id=download_id,
-                    pause_control=pause_control,
                 )
-
-                if success:
-                    break
-
-                last_error = result
-                if transfer_backend == "aria2":
-                    self._reconcile_failed_aria2_partial(save_path)
-                elif os.path.exists(save_path):
-                    try:
-                        os.remove(save_path)
-                    except Exception as e:
-                        logger.warning(
-                            f"Failed to remove incomplete file {save_path}: {e}"
+                transfer_succeeded = True
+            else:
+                for download_url in download_urls:
+                    download_url = normalize_civitai_download_url(download_url)
+                    if download_url is None:
+                        continue
+                    use_auth = download_url.startswith(CIVITAI_DOWNLOAD_URL_PREFIXES)
+                    if transfer_backend == "aria2" and download_id:
+                        await self._persist_aria2_state(
+                            download_id,
+                            extra={
+                                "status": self._active_downloads.get(
+                                    download_id, {}
+                                ).get("status", "downloading"),
+                                "save_path": save_path,
+                                "file_path": save_path,
+                                "url": download_url,
+                            },
                         )
+                    success, result = await self._download_model_file(
+                        download_url,
+                        save_path,
+                        backend=transfer_backend,
+                        progress_callback=lambda progress, snapshot=None: (
+                            self._handle_download_progress(
+                                progress,
+                                progress_callback,
+                                snapshot,
+                            )
+                        ),
+                        use_auth=use_auth,
+                        download_id=download_id,
+                        pause_control=pause_control,
+                    )
+
+                    if success:
+                        transfer_succeeded = True
+                        break
+
+                    last_error = result
+                    if transfer_backend == "aria2":
+                        self._reconcile_failed_aria2_partial(save_path)
+                    elif os.path.exists(save_path):
+                        try:
+                            os.remove(save_path)
+                        except Exception as e:
+                            logger.warning(
+                                f"Failed to remove incomplete file {save_path}: {e}"
+                            )
+
+                if not transfer_succeeded and await self._is_target_file_complete(
+                    save_path, metadata, download_id
+                ):
+                    # Another writer finished the file (e.g. an overlapping
+                    # aria2 gid that removed the .aria2 control file when it
+                    # completed), so this failure is a false negative.
+                    logger.info(
+                        "Transfer reported failure but target file is complete and verified: %s",
+                        save_path,
+                    )
+                    transfer_succeeded = True
+
+            if transfer_succeeded:
+                # A complete file never needs an .aria2 control file; leaving a
+                # stale one behind would make future attempts try to resume it.
+                if transfer_backend == "aria2":
+                    control_path = f"{save_path}.aria2"
+                    if os.path.exists(control_path):
+                        await self._delete_file_with_retries(control_path)
             else:
                 # Clean up files on failure, but preserve .part file for resume
                 cleanup_files = [metadata_path]
@@ -3241,7 +3301,6 @@ class DownloadManager:
                 if transfer_backend == "python" and os.path.exists(part_path):
                     logger.info(f"Preserving partial download for resume: {part_path}")
                 elif transfer_backend == "aria2" and os.path.exists(f"{save_path}.aria2"):
-                    logger.info("Preserving aria2 partial download for resume: %s", save_path)
                     if download_id:
                         await self._persist_aria2_state(
                             download_id,

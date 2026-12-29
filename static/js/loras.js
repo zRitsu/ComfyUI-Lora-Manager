@@ -6,7 +6,6 @@ import { confirmDelete, closeDeleteModal, confirmExclude, closeExcludeModal } fr
 import { ModelDuplicatesManager } from './components/ModelDuplicatesManager.js';
 import { initActiveFiltersSync } from './utils/activeFiltersSync.js';
 import { applyTemporaryModelLaunch } from './utils/temporaryModelLaunch.js';
-
 export async function openLinkedLoraModel() {
     const params = new URLSearchParams(window.location.hash.slice(1));
     const filePath = params.get('model');
@@ -56,6 +55,7 @@ export class LoraPageManager {
         
         // Expose duplicates manager
         window.modelDuplicatesManager = this.duplicatesManager;
+        window.loraPageManager = this;
     }
     
     async initialize() {

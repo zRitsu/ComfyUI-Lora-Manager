@@ -11,6 +11,7 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from types import MethodType
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -1344,8 +1345,9 @@ async def test_sync_cache_not_in_cache_delegates(tmp_path: Path):
     scanner._cache = ModelCache(raw_data=[], folders=[], name_display_mode="model_name")
     await scanner._cache.resort()
 
+    new_path = str(tmp_path / "b.safetensors").replace(os.sep, "/")
     metadata_dict = {
-        "file_path": "/m/b.safetensors",
+        "file_path": new_path,
         "model_name": "BrandNew",
         "file_name": "b",
         "folder": "",
@@ -1366,13 +1368,36 @@ async def test_sync_cache_not_in_cache_delegates(tmp_path: Path):
         "source_version_id": "",
     }
 
-    changed = await scanner.sync_cache_from_metadata(
-        "/m/b.safetensors", metadata_dict
-    )
+    changed = await scanner.sync_cache_from_metadata(new_path, metadata_dict)
     assert changed is True
     cached = await scanner.get_cached_data()
     assert len(cached.raw_data) == 1
     assert cached.raw_data[0]["model_name"] == "BrandNew"
+
+
+@pytest.mark.asyncio
+async def test_sync_cache_not_in_cache_rejects_outside_roots(tmp_path: Path, monkeypatch):
+    """A new path outside this scanner's roots must never be added to its cache."""
+    scanner = DummyScanner(tmp_path)
+    scanner._cache = ModelCache(raw_data=[], folders=[], name_display_mode="model_name")
+    await scanner._cache.resort()
+
+    delegate = AsyncMock()
+    monkeypatch.setattr(scanner, "update_single_model_cache", delegate)
+
+    outside = str(tmp_path.parent / "foreign_checkpoint.safetensors").replace(os.sep, "/")
+    metadata_dict = {
+        "file_path": outside,
+        "model_name": "ForeignCheckpoint",
+        "file_name": "foreign_checkpoint",
+        "sub_type": "diffusion_model",
+        "sha256": "f" * 64,
+    }
+
+    changed = await scanner.sync_cache_from_metadata(outside, metadata_dict)
+    assert changed is False
+    assert scanner._cache.raw_data == []
+    delegate.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -1870,6 +1895,49 @@ async def test_bulk_delete_cache_update_survives_hash_index_drift(tmp_path: Path
     assert model.exists() is False
     assert scanner._cache.raw_data == []
     assert scanner._hash_index.get_duplicate_hashes() == {}
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_uses_delta_cache_persistence(tmp_path: Path):
+    root = tmp_path / "loras"
+    root.mkdir()
+    model = root / "model.txt"
+    model.write_text("data", encoding="utf-8")
+    path = _normalize_path(model)
+    scanner = DummyScanner(root)
+    scanner._cache = ModelCache(
+        raw_data=[{
+            "file_path": path,
+            "folder": "",
+            "sha256": "hash-model",
+            "tags": ["alpha"],
+            "model_name": "model",
+            "file_name": "model",
+            "size": 1,
+            "modified": 1.0,
+        }],
+        folders=[],
+        name_display_mode="model_name",
+    )
+    scanner._hash_index.add_entry("hash-model", path)
+    scanner._tags_count = {"alpha": 1}
+
+    class DeltaCache:
+        def __init__(self):
+            self.calls = []
+
+        def delete_models(self, model_type, file_paths):
+            self.calls.append((model_type, list(file_paths)))
+
+    persistent_cache = DeltaCache()
+    scanner._persistent_cache = persistent_cache
+
+    updated = await scanner._batch_update_cache_for_deleted_models([path])
+
+    assert updated is True
+    assert persistent_cache.calls == [("dummy", [path])]
+    assert scanner._cache.raw_data == []
+    assert scanner._tags_count == {}
 
 
 @pytest.mark.asyncio
@@ -3839,6 +3907,78 @@ async def test_process_model_file_keeps_a_zero_byte_placeholder_on_empty_files(
 
     assert await scanner._process_model_file(str(model_file), str(tmp_path)) is None
     assert json.loads(sidecar.read_text(encoding="utf-8"))["sha256"] == EMPTY_HASH_SHA256
+
+
+@pytest.mark.asyncio
+async def test_process_model_file_reconciles_legacy_video_preview_bytes(tmp_path: Path):
+    """A WebP file mislabeled as .mp4 is renamed and repaired during a rebuild."""
+    from py.utils.metadata_manager import MetadataManager
+
+    scanner = PluginScanner(tmp_path)
+    model_file = tmp_path / "luna v20.safetensors"
+    model_file.write_bytes(b"x" * 64)
+    preview_mp4 = tmp_path / "luna v20.mp4"
+    preview_bytes = b"RIFF\x00\x00\x00\x00WEBPdata"
+    preview_mp4.write_bytes(preview_bytes)
+
+    metadata = await MetadataManager.create_default_metadata(str(model_file), LoraMetadata)
+    assert metadata is not None
+    sidecar = Path(get_metadata_path(str(model_file)))
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["preview_url"] == _normalize_path(preview_mp4)
+
+    result = await scanner._process_model_file(str(model_file), str(tmp_path))
+
+    preview_webp = tmp_path / "luna v20.webp"
+    assert result is not None
+    assert result["preview_url"] == _normalize_path(preview_webp)
+    assert not preview_mp4.exists()
+    assert preview_webp.read_bytes() == preview_bytes
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["preview_url"] == _normalize_path(preview_webp)
+
+
+@pytest.mark.asyncio
+async def test_process_model_file_keeps_valid_video_preview_extension(tmp_path: Path):
+    """A real MP4 preview is sniffed but left on disk unchanged."""
+    from py.utils.metadata_manager import MetadataManager
+
+    scanner = PluginScanner(tmp_path)
+    model_file = tmp_path / "video.safetensors"
+    model_file.write_bytes(b"x" * 64)
+    preview_mp4 = tmp_path / "video.mp4"
+    preview_mp4.write_bytes(b"\x00\x00\x00\x18ftypmp42" + b"video-data")
+
+    assert await MetadataManager.create_default_metadata(str(model_file), LoraMetadata) is not None
+
+    result = await scanner._process_model_file(str(model_file), str(tmp_path))
+
+    assert result is not None
+    assert result["preview_url"] == _normalize_path(preview_mp4)
+    assert preview_mp4.exists()
+    assert (tmp_path / "video.webm").exists() is False
+    sidecar = Path(get_metadata_path(str(model_file)))
+    assert json.loads(sidecar.read_text(encoding="utf-8"))["preview_url"] == _normalize_path(preview_mp4)
+
+
+@pytest.mark.asyncio
+async def test_process_model_file_does_not_sniff_image_preview_extension(tmp_path: Path):
+    """Only video-looking preview paths pay the header sniff."""
+    from py.utils.metadata_manager import MetadataManager
+
+    scanner = PluginScanner(tmp_path)
+    model_file = tmp_path / "image.safetensors"
+    model_file.write_bytes(b"x" * 64)
+    preview_webp = tmp_path / "image.webp"
+    preview_bytes = b"\xff\xd8\xff" + b"jpeg-data"
+    preview_webp.write_bytes(preview_bytes)
+
+    assert await MetadataManager.create_default_metadata(str(model_file), LoraMetadata) is not None
+
+    result = await scanner._process_model_file(str(model_file), str(tmp_path))
+
+    assert result is not None
+    assert result["preview_url"] == _normalize_path(preview_webp)
+    assert preview_webp.read_bytes() == preview_bytes
+    assert (tmp_path / "image.jpg").exists() is False
 
 
 async def test_add_model_to_cache_slims_civitai_payload(tmp_path: Path, monkeypatch):

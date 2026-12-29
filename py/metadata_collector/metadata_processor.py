@@ -64,6 +64,33 @@ class MetadataProcessor:
         return marks
 
     @staticmethod
+    def _get_upstream_node_ids(metadata, node_id):
+        """Return the IDs of every node that feeds node_id, nearest first.
+
+        Returns an empty list when the graph cannot be followed completely:
+        node_id is unknown, or a link ends at a missing node or at a GetNode,
+        whose source is not part of the API prompt.
+        """
+        prompt = metadata.get("current_prompt")
+        graph = getattr(prompt, "original_prompt", None) or {}
+        if node_id not in graph:
+            return []
+
+        upstream = [node_id]
+        for current_id in upstream:
+            for value in graph[current_id].get("inputs", {}).values():
+                # Input connections are formatted as [node_id, output_index]
+                if not isinstance(value, list) or len(value) != 2:
+                    continue
+                source_id = str(value[0])
+                if source_id in upstream:
+                    continue
+                if graph.get(source_id, {}).get("class_type", "GetNode") == "GetNode":
+                    return []
+                upstream.append(source_id)
+        return upstream
+
+    @staticmethod
     def find_primary_sampler(metadata, downstream_id=None):
         """
         Find the primary KSampler node that executed before the given downstream node
@@ -589,6 +616,32 @@ class MetadataProcessor:
         return result
     
     @staticmethod
+    def _scope_to_node(metadata, node_id):
+        """Drop the samplers and LoRAs that do not feed node_id.
+
+        Keeps everything when the graph cannot be followed or no sampler feeds
+        the node, and keeps nodes the prompt does not list (expanded subgraphs),
+        since those cannot be placed.
+        """
+        upstream = set(MetadataProcessor._get_upstream_node_ids(metadata, node_id))
+        sampling = metadata.get(SAMPLING, {})
+        if not any(sampling[i].get(IS_SAMPLER) for i in upstream if i in sampling):
+            return metadata
+
+        graph = metadata["current_prompt"].original_prompt
+        return {
+            **metadata,
+            **{
+                category: {
+                    i: info
+                    for i, info in metadata.get(category, {}).items()
+                    if i in upstream or i not in graph
+                }
+                for category in (SAMPLING, LORAS)
+            },
+        }
+
+    @staticmethod
     def extract_generation_params(metadata, id=None):
         """
         Extract generation parameters from metadata using node relationships
@@ -634,6 +687,13 @@ class MetadataProcessor:
                     "falling back to heuristic",
                     marked_id,
                 )
+
+        # Parallel branches: only what feeds this save node describes its image.
+        # A user-marked sampler outside of that keeps the whole workflow in view.
+        scoped = MetadataProcessor._scope_to_node(metadata, id)
+        if primary_sampler is None or primary_sampler_id in scoped[SAMPLING]:
+            metadata = scoped
+
         if primary_sampler is None:
             primary_sampler_id, primary_sampler = MetadataProcessor.find_primary_sampler(metadata, id)
 
@@ -715,6 +775,13 @@ class MetadataProcessor:
                     # For SamplerCustom, handle any additional parameters
                     MetadataProcessor.handle_custom_advanced_sampler(metadata, prompt, primary_sampler_id, params)
 
+            # ConditioningZeroOut on the positive means "no negative"; the text
+            # traced through it is the positive prompt, not a negative one.
+            if params["negative_prompt"] == params["prompt"]:
+                source_id = MetadataProcessor.trace_node_input(prompt, primary_sampler_id, "guider")
+                if MetadataProcessor.trace_node_input(prompt, source_id, "negative", "ConditioningZeroOut"):
+                    params["negative_prompt"] = ""
+
             # ---- User marks: override prompts with explicitly tagged nodes ----
             prompts_data = metadata.get(PROMPTS, {})
             if _MARK_POSITIVE_PROMPT in user_marks:
@@ -759,6 +826,16 @@ class MetadataProcessor:
         if params["clip_skip"] is None:
             params["clip_skip"] = "1"
 
+        params.update(
+            MetadataProcessor._extract_model_settings(metadata, id, primary_sampler_id)
+        )
+        denoise = params.get("denoise")
+        if denoise is None and primary_sampler:
+            denoise = primary_sampler.get("parameters", {}).get("denoise")
+        # 1 is a full generation, which has no denoising strength to report
+        if isinstance(denoise, (int, float)) and 0 < denoise < 1:
+            params["denoising_strength"] = denoise
+
         # ---- Apply manual metadata overwrites ----
         # Overwrite nodes whose METADATA output is wired into a Save Image node
         # are scoped to that connection and applied by the save node itself;
@@ -780,6 +857,53 @@ class MetadataProcessor:
             del params["model"]
 
         return params
+
+    @staticmethod
+    def _extract_model_settings(metadata, id, primary_sampler_id):
+        """Read the VAE, text encoder, weight dtype and shift from the prompt graph.
+
+        Returns only the settings the workflow contains.
+        """
+        prompt = metadata.get("current_prompt")
+        graph = getattr(prompt, "original_prompt", None) or {}
+
+        def upstream_inputs(node_id):
+            return [
+                (graph[i].get("class_type", ""), graph[i].get("inputs", {}))
+                for i in MetadataProcessor._get_upstream_node_ids(metadata, node_id)
+            ]
+
+        def loader_names(node_id, link, fields):
+            """Names on the nearest loader behind the nearest link input."""
+            for _, inputs in upstream_inputs(node_id):
+                if isinstance(inputs.get(link), list):
+                    for _, loader in upstream_inputs(str(inputs[link][0])):
+                        names = [loader[f] for f in fields if isinstance(loader.get(f), str)]
+                        if names:
+                            return names
+                    break
+            return []
+
+        settings = {}
+        vae = loader_names(id, "vae", ("vae_name",))
+        if vae:
+            settings["vae"] = vae[0]
+        encoders = loader_names(
+            primary_sampler_id,
+            "clip",
+            ("clip_name", "clip_name1", "clip_name2", "clip_name3", "clip_name4"),
+        )
+        if encoders:
+            settings["text_encoder"] = " + ".join(
+                os.path.splitext(os.path.basename(name))[0] for name in encoders
+            )
+        for class_type, inputs in upstream_inputs(primary_sampler_id):
+            dtype, shift = inputs.get("weight_dtype"), inputs.get("shift")
+            if isinstance(dtype, str) and dtype != "default":
+                settings.setdefault("weight_dtype", dtype)
+            if class_type.startswith("ModelSampling") and isinstance(shift, (int, float)):
+                settings.setdefault("shift", shift)
+        return settings
 
     @staticmethod
     def apply_overwrite_params(params, overwrite_params):
@@ -808,7 +932,7 @@ class MetadataProcessor:
     @staticmethod
     def _get_wired_overwrite_node_ids(metadata):
         """Return IDs of overwrite nodes whose METADATA output is wired into a
-        Save Image (LoraManager) node in the current prompt graph."""
+        Save Image or Save Video (LoraManager) node in the current prompt graph."""
         overwrite = metadata.get(OVERWRITE, {})
         if not overwrite:
             return set()
@@ -823,7 +947,11 @@ class MetadataProcessor:
             if not isinstance(node_data, dict):
                 continue
             class_type = node_data.get("class_type", "")
-            if class_type not in ("Save Image (LoraManager)", "SaveImageLM"):
+            if class_type not in (
+                "Save Image (LoraManager)",
+                "SaveImageLM",
+                "Save Video (LoraManager)",
+            ):
                 continue
             for input_value in node_data.get("inputs", {}).values():
                 # Input connections are formatted as [node_id, output_index]
@@ -923,8 +1051,9 @@ class MetadataProcessor:
                     if positive_node_id and positive_node_id in metadata.get(PROMPTS, {}):
                         params["prompt"] = metadata[PROMPTS][positive_node_id].get("text", "")
 
-                    negative_node_id = MetadataProcessor.trace_node_input(prompt, guider_node_id, "negative", max_depth=10)
-                    if not negative_node_id:
-                        negative_node_id = MetadataProcessor.trace_node_input(prompt, guider_node_id, "conditioning", max_depth=10)
+                    # Single-conditioning guiders (BasicGuider) have no negative.
+                    negative_node_id = None
+                    if "negative" in prompt.original_prompt[guider_node_id].get("inputs", {}):
+                        negative_node_id = MetadataProcessor.trace_node_input(prompt, guider_node_id, "negative", max_depth=10)
                     if negative_node_id and negative_node_id in metadata.get(PROMPTS, {}):
                         params["negative_prompt"] = metadata[PROMPTS][negative_node_id].get("text", "")

@@ -18,8 +18,14 @@ from ..utils.models import (
     QUANTIZATION_SOURCE_CIVITAI,
 )
 from ..config import config
-from ..utils.constants import is_empty_placeholder_hash
-from ..utils.file_utils import find_preview_file, get_preview_extension, calculate_sha256, calculate_autov3
+from ..utils.constants import SUPPORTED_MEDIA_EXTENSIONS, is_empty_placeholder_hash
+from ..utils.file_utils import (
+    find_preview_file,
+    get_preview_extension,
+    calculate_sha256,
+    calculate_autov3,
+    reconcile_media_extension,
+)
 from ..utils.gc_utils import schedule_refreeze, schedule_refreeze_after_rebuild
 from ..utils.metadata_manager import MetadataManager
 from ..utils.sidecar_paths import (
@@ -57,6 +63,14 @@ from .cache_entry_validator import CacheEntryValidator
 from .cache_health_monitor import CacheHealthMonitor, CacheHealthStatus
 
 logger = logging.getLogger(__name__)
+
+# Video extensions the UI treats as playable previews. Legacy video preview
+# downloads could save re-encoded bytes (for example WebP) under one of these
+# extensions; image previews are left alone so a full rebuild does not open
+# every thumbnail to sniff its header.
+_VIDEO_PREVIEW_EXTENSIONS = frozenset(
+    {*SUPPORTED_MEDIA_EXTENSIONS["videos"], ".mov", ".mkv"}
+)
 
 # Canonical set of weight-file extensions stripped when normalizing model
 # names for matching (ModelScanner.find_matching_models and the recipe rematch
@@ -1926,6 +1940,28 @@ class ModelScanner:
         )
         await self._save_persistent_cache(snapshot, force=force)
         await self._sync_download_history(snapshot.raw_data, source='scan')
+
+    async def _persist_deleted_models(self, file_paths: Sequence[str]) -> None:
+        """Persist model deletions without diffing the entire library."""
+        persistent_cache = getattr(self, '_persistent_cache', None)
+        if not persistent_cache:
+            return
+
+        delete_models = getattr(persistent_cache, 'delete_models', None)
+        if not callable(delete_models):
+            # Compatibility with lightweight scanner doubles and older cache
+            # implementations that only expose full-snapshot persistence.
+            await self._persist_current_cache()
+            return
+
+        loop = asyncio.get_event_loop()
+        await loop.run_in_executor(
+            None,
+            delete_models,
+            self.model_type,
+            list(file_paths),
+        )
+
     def _collect_model_files(
         self,
         is_cancelled: Optional[Callable[[], bool]] = None,
@@ -2242,6 +2278,7 @@ class ModelScanner:
     async def _initialize_cache(self) -> None:
         """Initialize or refresh the cache"""
         self._is_initializing = True  # Set flag
+        self._init_error = None
         last_progress_percent = 0
         try:
             start_time = time.time()
@@ -4141,6 +4178,36 @@ class ModelScanner:
             return ""
         return (found or "").replace(os.sep, "/")
 
+    @staticmethod
+    def _reconcile_legacy_video_preview(preview_url: str) -> str:
+        """Rename a legacy video preview whose bytes are another media format.
+
+        Older preview downloads chose the file extension from the URL rather
+        than the downloaded bytes, so e.g. WebP poster bytes could be stored
+        as ``.mp4`` and rejected by every browser ``<video>`` element. Only
+        video-looking paths are sniffed: this runs during full rebuilds (and
+        for newly processed models), and image previews are already cheap to
+        render without a header check. Returns the normalized path, or the
+        unchanged path when no rename applies.
+        """
+
+        if not preview_url:
+            return ""
+
+        normalized = preview_url.replace("\\", "/")
+        if os.path.splitext(normalized)[1].lower() not in _VIDEO_PREVIEW_EXTENSIONS:
+            return normalized
+
+        reconciled = reconcile_media_extension(normalized)
+        reconciled = reconciled.replace("\\", "/")
+        if reconciled != normalized:
+            logger.info(
+                "Reconciled legacy video preview extension: %s -> %s",
+                normalized,
+                reconciled,
+            )
+        return reconciled
+
     async def _process_model_file(
         self,
         file_path: str,
@@ -4285,16 +4352,27 @@ class ModelScanner:
         # Rebuild Cache only re-read the same sidecar, so the card stays on its
         # placeholder even though the image is on disk. The file is the ground
         # truth, so re-derive the value once and persist the repair.
-        if not model_data.get('preview_url'):
+        preview_url = str(model_data.get('preview_url') or '')
+        preview_repaired = False
+        if not preview_url:
             recovered_preview = self._recover_preview_url(file_path)
             if recovered_preview:
-                model_data['preview_url'] = recovered_preview
-                if isinstance(metadata, BaseModelMetadata):
-                    metadata.preview_url = recovered_preview
-                    await MetadataManager.save_metadata(file_path, metadata)
-                elif isinstance(metadata, dict):
-                    metadata['preview_url'] = recovered_preview
-                    await MetadataManager.save_metadata(file_path, metadata)
+                preview_url = recovered_preview
+                preview_repaired = True
+
+        reconciled_preview = self._reconcile_legacy_video_preview(preview_url)
+        if reconciled_preview != preview_url:
+            preview_url = reconciled_preview
+            preview_repaired = True
+
+        if preview_repaired and preview_url:
+            model_data['preview_url'] = preview_url
+            if isinstance(metadata, BaseModelMetadata):
+                metadata.preview_url = preview_url
+                await MetadataManager.save_metadata(file_path, metadata)
+            elif isinstance(metadata, dict):
+                metadata['preview_url'] = preview_url
+                await MetadataManager.save_metadata(file_path, metadata)
 
         # Most libraries trust a stored hash to avoid reading large weight files.
         # Workflow artifacts opt into verification on every full scan because
@@ -5253,6 +5331,16 @@ class ModelScanner:
 
         # Not in cache at all — delegate to the full update path ------------
         if existing_entry is None:
+            # Never admit a brand-new entry from outside this scanner's live
+            # roots: a cross-library metadata request must not insert foreign
+            # models into this scanner's memory and SQLite caches.
+            if self._find_root_for_file(file_path) is None:
+                logger.warning(
+                    "%s Scanner: ignoring metadata sync for new path outside model roots: %s",
+                    self.model_type.capitalize(),
+                    file_path,
+                )
+                return False
             result = await self.update_single_model_cache(
                 file_path, file_path, metadata_dict
             )
@@ -5340,6 +5428,12 @@ class ModelScanner:
         elif sort_key == "size":
             if old_size != int(desired_entry.get("size", 0) or 0):
                 need_resort = True
+
+        # Non-MRU sort slots in the LRU could be ordered by changed fields even
+        # when the MRU sort key itself is unaffected. Keep MRU only when the
+        # tracked MRU sort fields are provably unchanged and being handled here.
+        keep_mru_sort = (not need_resort) and sort_key in ("name", "date", "size")
+        cache.invalidate_non_mru_sorts(keep_mru=keep_mru_sort)
 
         if need_resort:
             await cache.resort()
@@ -6030,7 +6124,7 @@ class ModelScanner:
             self._cache.rebuild_version_index()
             await self._cache.resort()
 
-            await self._persist_current_cache()
+            await self._persist_deleted_models(file_paths)
 
             self.bump_cache_version()
 

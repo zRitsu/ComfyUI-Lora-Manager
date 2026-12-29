@@ -77,12 +77,13 @@ async def test_get_nightly_version_network_error_logs_warning(monkeypatch, caplo
     caplog.set_level(logging.WARNING)
     monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(RaisingDownloader()))
 
-    version, changelog, behind_by, commit_date = await update_routes.UpdateRoutes._get_nightly_version()
+    version, changelog, behind_by, commit_date, compare_ok = await update_routes.UpdateRoutes._get_nightly_version()
 
     assert version == "main"
     assert changelog == []
     assert behind_by == 0
     assert commit_date == ""
+    assert compare_ok is False
     assert "Unable to reach GitHub for nightly version" in caplog.text
     assert "Traceback" not in caplog.text
 
@@ -530,7 +531,16 @@ class _NightlyDownloader:
 
     async def make_request(self, method, url, **kwargs):
         if "/compare/" in url:
-            return True, {"behind_by": self.behind_by}
+            return True, {
+                "status": "ahead",
+                "ahead_by": self.behind_by,
+                "behind_by": 0,
+                "commits": [
+                    {"commit": {"message": "feat: oldest pending\n\nbody"}},
+                    {"commit": {"message": "chore(webui): rebuild static bundle"}},
+                    {"commit": {"message": "fix: newest pending"}},
+                ],
+            }
         return True, {
             "sha": self.commit_sha,
             "commit": {
@@ -544,15 +554,95 @@ class _NightlyDownloader:
 async def test_get_nightly_version_parses_behind_by(monkeypatch):
     monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_NightlyDownloader()))
 
-    version, changelog, behind_by, commit_date = await update_routes.UpdateRoutes._get_nightly_version(
+    version, changelog, behind_by, commit_date, compare_ok = await update_routes.UpdateRoutes._get_nightly_version(
         local_hash="abc1234"
     )
 
     assert version == "main-7777777"
     assert behind_by == 5
     assert commit_date == "2026-07-27"
-    assert len(changelog) == 1
-    assert changelog[0] == "test: add nightly feature"
+    assert compare_ok is True
+    # Pending commits newest-first, artifact rebuild commits filtered out.
+    assert changelog == ["fix: newest pending", "feat: oldest pending"]
+
+
+class _BundleOnlyDownloader:
+    commit_sha = "6666666"
+    commit_date = "2026-07-27T12:00:00Z"
+
+    async def make_request(self, method, url, **kwargs):
+        if "/compare/" in url:
+            return True, {
+                "status": "ahead",
+                "ahead_by": 2,
+                "behind_by": 0,
+                "commits": [
+                    {"commit": {"message": "chore(webui): rebuild static bundle"}},
+                    {"commit": {"message": "chore(webui): rebuild static bundle\n\nfor push"}},
+                ],
+            }
+        return True, {
+            "sha": self.commit_sha,
+            "commit": {
+                "message": "chore(webui): rebuild static bundle",
+                "committer": {"date": self.commit_date},
+            },
+        }
+
+
+@pytest.mark.asyncio
+async def test_get_nightly_version_filters_bundle_only_commits(monkeypatch):
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_BundleOnlyDownloader()))
+
+    _, changelog, behind_by, _, compare_ok = await update_routes.UpdateRoutes._get_nightly_version(
+        local_hash="abc1234"
+    )
+
+    assert behind_by == 2
+    assert changelog == []
+    assert compare_ok is True
+
+
+class _LocalAheadDownloader:
+    commit_sha = "5555555"
+    commit_date = "2026-07-27T12:00:00Z"
+
+    async def make_request(self, method, url, **kwargs):
+        if "/releases" in url:
+            return True, [
+                {
+                    "tag_name": "v3.0.0",
+                    "body": "- Feature A",
+                    "published_at": "2026-07-20T00:00:00Z",
+                }
+            ]
+        if "/compare/" in url:
+            return True, {
+                "status": "behind",
+                "ahead_by": 0,
+                "behind_by": 2,
+                "commits": [],
+            }
+        return True, {
+            "sha": self.commit_sha,
+            "commit": {
+                "message": "remote tip",
+                "committer": {"date": self.commit_date},
+            },
+        }
+
+
+@pytest.mark.asyncio
+async def test_get_nightly_version_treats_local_ahead_as_not_behind(monkeypatch):
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_LocalAheadDownloader()))
+
+    _, changelog, behind_by, _, compare_ok = await update_routes.UpdateRoutes._get_nightly_version(
+        local_hash="abc1234"
+    )
+
+    assert behind_by == 0
+    assert changelog == []
+    assert compare_ok is True
 
 
 class _AheadCompareDownloader:
@@ -580,13 +670,16 @@ async def test_get_nightly_version_reads_ahead_by_when_ahead(monkeypatch):
     """compare/{local}...main returns status='ahead' → read ahead_by."""
     monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_AheadCompareDownloader()))
 
-    version, changelog, behind_by, commit_date = await update_routes.UpdateRoutes._get_nightly_version(
+    version, changelog, behind_by, commit_date, compare_ok = await update_routes.UpdateRoutes._get_nightly_version(
         local_hash="oldhash"
     )
 
     assert version == "main-9999999"
     assert behind_by == 3
     assert commit_date == "2026-07-28"
+    assert compare_ok is True
+    # Compare payload without a commits list falls back to the tip subject.
+    assert changelog == ["latest commit"]
 
 
 class _DivergedCompareDownloader:
@@ -613,11 +706,12 @@ async def test_get_nightly_version_reads_ahead_by_when_diverged(monkeypatch):
     """compare/{local}...main returns status='diverged' → read ahead_by (remote ahead)."""
     monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_DivergedCompareDownloader()))
 
-    version, changelog, behind_by, commit_date = await update_routes.UpdateRoutes._get_nightly_version(
+    version, changelog, behind_by, commit_date, compare_ok = await update_routes.UpdateRoutes._get_nightly_version(
         local_hash="divhash"
     )
 
     assert behind_by == 5
+    assert compare_ok is True
 
 
 class _CheckUpdatesDownloader:
@@ -636,7 +730,16 @@ class _CheckUpdatesDownloader:
                 }
             ]
         if "/compare/" in url:
-            return True, {"behind_by": 3}
+            return True, {
+                "status": "ahead",
+                "ahead_by": 3,
+                "behind_by": 0,
+                "commits": [
+                    {"commit": {"message": "feat: first"}},
+                    {"commit": {"message": "chore(webui): rebuild static bundle"}},
+                    {"commit": {"message": "fix: latest"}},
+                ],
+            }
         return True, {
             "sha": self.commit_sha + "0" * 33,
             "commit": {
@@ -682,11 +785,225 @@ async def test_check_updates_nightly_response_includes_behind_and_date(monkeypat
     assert data["behind_by"] == 3
     assert data["commit_date"] == "2026-07-28"
     assert data["latest_version"] == "main-8888888"
+    assert data["update_available"] is True
+    assert data["changelog"] == ["fix: latest", "feat: first"]
     assert isinstance(data["releases"], list)
     assert len(data["releases"]) == 1
     assert data["releases"][0]["version"] == "v3.0.0"
 
 
+@pytest.mark.asyncio
+async def test_check_updates_nightly_local_ahead_is_not_update_available(monkeypatch, tmp_path):
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_LocalAheadDownloader()))
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_get_local_version", staticmethod(lambda: "v1.0.0"))
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_get_git_info",
+        staticmethod(lambda: {
+            "commit_hash": "79f7eecb4",
+            "short_hash": "79f7eec",
+            "branch": "main",
+            "commit_date": "2026-12-28",
+        }),
+    )
+    routes_file = tmp_path / "py" / "routes" / "update_routes.py"
+    routes_file.parent.mkdir(parents=True)
+    routes_file.write_text("")
+    monkeypatch.setattr(update_routes, "__file__", str(routes_file))
+    (tmp_path / ".git").mkdir()
+
+    resp = await update_routes.UpdateRoutes.check_updates(_fake_request(query_params={"nightly": "true"}))
+    data = _raw_body(resp)
+
+    assert data["latest_version"] == "main-5555555"
+    assert data["behind_by"] == 0
+    assert data["changelog"] == []
+    assert data["update_available"] is False
+
+
+class _CompareFailDownloader:
+    async def make_request(self, method, url, **kwargs):
+        if "/compare/" in url:
+            return False, "compare unavailable"
+        if "/releases" in url:
+            return True, []
+        return True, {
+            "sha": "4444444",
+            "commit": {
+                "message": "remote tip",
+                "committer": {"date": "2026-07-27T12:00:00Z"},
+            },
+        }
+
+
+@pytest.mark.asyncio
+async def test_check_updates_nightly_unpushed_local_ahead_is_up_to_date(monkeypatch, tmp_path):
+    """GitHub compare 404s for unpushed local commits; local ancestry still proves we are ahead."""
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_CompareFailDownloader()))
+    monkeypatch.setattr(update_routes, "_local_checkout_contains_remote", lambda sha: sha == "4444444")
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_get_local_version", staticmethod(lambda: "v1.0.0"))
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_get_git_info",
+        staticmethod(lambda: {
+            "commit_hash": "local1234567",
+            "short_hash": "local123",
+            "branch": "main",
+            "commit_date": "2026-12-28",
+        }),
+    )
+    routes_file = tmp_path / "py" / "routes" / "update_routes.py"
+    routes_file.parent.mkdir(parents=True)
+    routes_file.write_text("")
+    monkeypatch.setattr(update_routes, "__file__", str(routes_file))
+    (tmp_path / ".git").mkdir()
+
+    resp = await update_routes.UpdateRoutes.check_updates(_fake_request(query_params={"nightly": "true"}))
+    data = _raw_body(resp)
+
+    assert data["latest_version"] == "main-4444444"
+    assert data["behind_by"] == 0
+    assert data["update_available"] is False
+
+
+@pytest.mark.asyncio
+async def test_check_updates_nightly_compare_failure_falls_back_to_hash_compare(monkeypatch, tmp_path):
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_CompareFailDownloader()))
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_get_local_version", staticmethod(lambda: "v1.0.0"))
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_get_git_info",
+        staticmethod(lambda: {
+            "commit_hash": "abc1234",
+            "short_hash": "abc1234",
+            "branch": "main",
+            "commit_date": "2026-01-01",
+        }),
+    )
+    routes_file = tmp_path / "py" / "routes" / "update_routes.py"
+    routes_file.parent.mkdir(parents=True)
+    routes_file.write_text("")
+    monkeypatch.setattr(update_routes, "__file__", str(routes_file))
+    (tmp_path / ".git").mkdir()
+
+    resp = await update_routes.UpdateRoutes.check_updates(_fake_request(query_params={"nightly": "true"}))
+    data = _raw_body(resp)
+
+    assert data["latest_version"] == "main-4444444"
+    assert data["update_available"] is True
+    assert data["behind_by"] == 0
+
+
 def _raw_body(response):
     import json
     return json.loads(response._body.decode())
+
+
+# ---------------------------------------------------------------------------
+# Self-update development checkout guard tests
+# ---------------------------------------------------------------------------
+
+
+def _init_real_repo(tmp_path, branch="main"):
+    import git
+
+    routes_file = tmp_path / "py" / "routes" / "update_routes.py"
+    routes_file.parent.mkdir(parents=True, exist_ok=True)
+    routes_file.write_text("# updater route stub")
+    repo = git.Repo.init(tmp_path, initial_branch=branch)
+    with repo.config_writer() as cw:
+        cw.set_value("user", "name", "Test")
+        cw.set_value("user", "email", "test@example.com")
+    tracked = tmp_path / "tracked.txt"
+    tracked.write_text("clean")
+    repo.index.add(["tracked.txt"])
+    repo.index.commit("initial")
+    return repo
+
+
+def _wire_fake_plugin_root(monkeypatch, tmp_path):
+    routes_file = tmp_path / "py" / "routes" / "update_routes.py"
+    routes_file.parent.mkdir(parents=True, exist_ok=True)
+    routes_file.write_text("# stub")
+    monkeypatch.setattr(update_routes, "__file__", str(routes_file))
+    monkeypatch.setattr(update_routes, "ensure_settings_file", lambda logger: str(tmp_path / "settings.json"))
+    monkeypatch.delenv("LORA_MANAGER_DISABLE_SELF_UPDATE", raising=False)
+
+
+@pytest.mark.asyncio
+async def test_self_update_guard_blocks_env_opt_out(monkeypatch, tmp_path):
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+    monkeypatch.setenv("LORA_MANAGER_DISABLE_SELF_UPDATE", "1")
+
+    def _forbidden(*args, **kwargs):
+        raise AssertionError("git update must never be called when self-update is blocked")
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_perform_git_update", staticmethod(_forbidden))
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_init_git_repo", staticmethod(_forbidden))
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_download_and_replace_zip", staticmethod(_forbidden))
+
+    r1 = await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": True}))
+    r2 = await update_routes.UpdateRoutes.switch_channel(_fake_request({"channel": "nightly"}))
+    assert r1.status == 403 and r2.status == 403
+    assert "Self-update is disabled" in _raw_body(r1)["error"]
+    assert "Self-update is disabled" in _raw_body(r2)["error"]
+
+
+@pytest.mark.asyncio
+async def test_self_update_guard_blocks_feature_branch(monkeypatch, tmp_path):
+    repo = _init_real_repo(tmp_path, branch="main")
+    repo.create_head("feature/webui-rewrite")
+    repo.head.reference = repo.heads["feature/webui-rewrite"]
+    repo.head.reset(index=True, working_tree=True)
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+
+    calls = []
+
+    async def _spy(*args, **kwargs):
+        calls.append(args)
+        return True, "x"
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_perform_git_update", staticmethod(_spy))
+    r1 = await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": False}))
+    r2 = await update_routes.UpdateRoutes.switch_channel(_fake_request({"channel": "nightly"}))
+    assert r1.status == 403 and r2.status == 403
+    assert "feature/webui-rewrite" in _raw_body(r1)["error"]
+    assert calls == []
+    assert repo.head.commit.tree is not None
+
+
+@pytest.mark.asyncio
+async def test_self_update_guard_blocks_dirty_tracked_and_allows_clean_main_and_detached(monkeypatch, tmp_path):
+    repo = _init_real_repo(tmp_path, branch="main")
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+
+    async def _fake_git_update(*args, **kwargs):
+        return True, "1.4.0"
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_perform_git_update", staticmethod(_fake_git_update))
+
+    # Dirty tracked file -> blocked
+    (tmp_path / "tracked.txt").write_text("modified by developer")
+    r_dirty = await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": False}))
+    assert r_dirty.status == 403
+    assert "uncommitted" in _raw_body(r_dirty)["error"]
+
+    # Restore clean main -> allowed and executes normal update flow
+    (tmp_path / "tracked.txt").write_text("clean")
+    r_clean = await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": False}))
+    assert r_clean.status == 200 and _raw_body(r_clean)["success"] is True
+
+    # Detached HEAD (release tag install) clean -> allowed
+    repo.head.reset(commit="HEAD", index=False, working_tree=False)
+    repo.git.checkout("--detach", "HEAD")
+    assert repo.head.is_detached
+    r_det = await update_routes.UpdateRoutes.switch_channel(_fake_request({"channel": "release"}))
+    assert r_det.status == 200 and _raw_body(r_det)["success"] is True
+
+
+@pytest.mark.asyncio
+async def test_self_update_guard_ignores_zip_and_placeholder_git_dirs(monkeypatch, tmp_path):
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+    assert update_routes.UpdateRoutes._self_update_block_reason(str(tmp_path)) is None
+    (tmp_path / ".git").mkdir()
+    assert update_routes.UpdateRoutes._self_update_block_reason(str(tmp_path)) is None

@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import asyncio
 import tempfile
 from dataclasses import dataclass
@@ -118,6 +119,7 @@ class RecipeHandlerSet:
         return {
             "render_page": self.page_view.render_page,
             "list_recipes": self.listing.list_recipes,
+            "list_recipe_paths": self.listing.list_recipe_paths,
             "get_recipe": self.listing.get_recipe,
             "import_remote_recipe": self.management.import_remote_recipe,
             "analyze_uploaded_image": self.analysis.analyze_uploaded_image,
@@ -130,6 +132,9 @@ class RecipeHandlerSet:
             "get_roots": self.query.get_roots,
             "get_folders": self.query.get_folders,
             "get_folder_tree": self.query.get_folder_tree,
+            "rename_folder": self.query.rename_folder,
+            "delete_folder": self.query.delete_folder,
+            "forget_folder": self.query.forget_folder,
             "get_unified_folder_tree": self.query.get_unified_folder_tree,
             "share_recipe": self.sharing.share_recipe,
             "download_shared_recipe": self.sharing.download_shared_recipe,
@@ -262,78 +267,8 @@ class RecipeListingHandler:
             if recipe_scanner is None:
                 raise RuntimeError("Recipe scanner unavailable")
 
-            page = int(request.query.get("page", "1"))
-            page_size = int(request.query.get("page_size", "20"))
-            sort_by = request.query.get("sort_by", "date")
-            search = request.query.get("search")
-            folder = request.query.get("folder")
-            recursive = request.query.get("recursive", "true").lower() == "true"
-
-            search_options = {
-                "title": request.query.get("search_title", "true").lower() == "true",
-                "tags": request.query.get("search_tags", "true").lower() == "true",
-                "lora_name": request.query.get("search_lora_name", "true").lower()
-                == "true",
-                "lora_model": request.query.get("search_lora_model", "true").lower()
-                == "true",
-                "prompt": request.query.get("search_prompt", "true").lower() == "true",
-            }
-
-            filters: Dict[str, Any] = {}
-            base_models = request.query.get("base_models")
-            if base_models:
-                filters["base_model"] = base_models.split(",")
-
-            if request.query.get("favorite", "false").lower() == "true":
-                filters["favorite"] = True
-
-            tag_filters: Dict[str, str] = {}
-            legacy_tags = request.query.get("tags")
-            if legacy_tags:
-                for tag in legacy_tags.split(","):
-                    tag = tag.strip()
-                    if tag:
-                        tag_filters[tag] = "include"
-
-            include_tags = request.query.getall("tag_include", [])
-            for tag in include_tags:
-                if tag:
-                    tag_filters[tag] = "include"
-
-            exclude_tags = request.query.getall("tag_exclude", [])
-            for tag in exclude_tags:
-                if tag:
-                    tag_filters[tag] = "exclude"
-
-            if tag_filters:
-                filters["tags"] = tag_filters
-
-            lora_availability = {
-                status.strip()
-                for status in request.query.get("lora_availability", "").split(",")
-                if status.strip() in ("ready", "missing", "deleted")
-            }
-            if lora_availability:
-                filters["lora_availability"] = lora_availability
-
-            if request.query.get("has_workflow", "").lower() == "true":
-                filters["has_workflow"] = True
-
-            lora_hash = request.query.get("lora_hash")
-            checkpoint_hash = request.query.get("checkpoint_hash")
-
-            result = await recipe_scanner.get_paginated_data(
-                page=page,
-                page_size=page_size,
-                sort_by=sort_by,
-                search=search,
-                filters=filters,
-                search_options=search_options,
-                lora_hash=lora_hash,
-                checkpoint_hash=checkpoint_hash,
-                folder=folder,
-                recursive=recursive,
-            )
+            params = self._parse_list_params(request)
+            result = await recipe_scanner.get_paginated_data(**params)
 
             items = result.get("items", [])
             for item in items:
@@ -369,6 +304,101 @@ class RecipeListingHandler:
         except Exception as exc:
             self._logger.error("Error retrieving recipes: %s", exc, exc_info=True)
             return web.json_response({"error": str(exc)}, status=500)
+
+    async def list_recipe_paths(self, request: web.Request) -> web.Response:
+        """Return every recipe id matching the current filters for bulk selection."""
+        try:
+            await self._ensure_dependencies_ready()
+            recipe_scanner = self._recipe_scanner_getter()
+            if recipe_scanner is None:
+                raise RuntimeError("Recipe scanner unavailable")
+
+            params = self._parse_list_params(request)
+            paths_key = request.query.get("key", "id")
+            if paths_key not in ("id", "file_path"):
+                paths_key = "id"
+            result = await recipe_scanner.get_paginated_data(
+                **params, paths_only=True, paths_key=paths_key
+            )
+            paths = result.get("paths", [])
+            return web.json_response({"paths": paths, "total": len(paths)})
+        except Exception as exc:
+            self._logger.error("Error retrieving recipe paths: %s", exc, exc_info=True)
+            return web.json_response({"error": str(exc)}, status=500)
+
+    def _parse_list_params(self, request: web.Request) -> Dict[str, Any]:
+        page = int(request.query.get("page", "1"))
+        page_size = int(request.query.get("page_size", "20"))
+        sort_by = request.query.get("sort_by", "date")
+        search = request.query.get("search")
+        folder = request.query.get("folder")
+        recursive = request.query.get("recursive", "true").lower() == "true"
+
+        search_options = {
+            "title": request.query.get("search_title", "true").lower() == "true",
+            "tags": request.query.get("search_tags", "true").lower() == "true",
+            "lora_name": request.query.get("search_lora_name", "true").lower()
+            == "true",
+            "lora_model": request.query.get("search_lora_model", "true").lower()
+            == "true",
+            "prompt": request.query.get("search_prompt", "true").lower() == "true",
+        }
+
+        filters: Dict[str, Any] = {}
+        base_models = request.query.get("base_models")
+        if base_models:
+            filters["base_model"] = base_models.split(",")
+
+        if request.query.get("favorite", "false").lower() == "true":
+            filters["favorite"] = True
+
+        tag_filters: Dict[str, str] = {}
+        legacy_tags = request.query.get("tags")
+        if legacy_tags:
+            for tag in legacy_tags.split(","):
+                tag = tag.strip()
+                if tag:
+                    tag_filters[tag] = "include"
+
+        include_tags = request.query.getall("tag_include", [])
+        for tag in include_tags:
+            if tag:
+                tag_filters[tag] = "include"
+
+        exclude_tags = request.query.getall("tag_exclude", [])
+        for tag in exclude_tags:
+            if tag:
+                tag_filters[tag] = "exclude"
+
+        if tag_filters:
+            filters["tags"] = tag_filters
+
+        lora_availability = {
+            status.strip()
+            for status in request.query.get("lora_availability", "").split(",")
+            if status.strip() in ("ready", "missing", "deleted")
+        }
+        if lora_availability:
+            filters["lora_availability"] = lora_availability
+
+        if request.query.get("has_workflow", "").lower() == "true":
+            filters["has_workflow"] = True
+
+        lora_hash = request.query.get("lora_hash")
+        checkpoint_hash = request.query.get("checkpoint_hash")
+
+        return {
+            "page": page,
+            "page_size": page_size,
+            "sort_by": sort_by,
+            "search": search,
+            "filters": filters,
+            "search_options": search_options,
+            "lora_hash": lora_hash,
+            "checkpoint_hash": checkpoint_hash,
+            "folder": folder,
+            "recursive": recursive,
+        }
 
     # Generation-parameter fields whose text may carry the legacy Civitai
     # scrape artifact described in _repair_legacy_prompt_ellipsis.
@@ -656,11 +686,392 @@ class RecipeQueryHandler:
                 raise RuntimeError("Recipe scanner unavailable")
 
             folder_tree = await recipe_scanner.get_folder_tree()
-            return web.json_response({"success": True, "tree": folder_tree})
+            payload = await self._folder_tree_payload(recipe_scanner, folder_tree)
+            return web.json_response(payload)
         except Exception as exc:
             self._logger.error(
                 "Error retrieving recipe folder tree: %s", exc, exc_info=True
             )
+            return web.json_response({"success": False, "error": str(exc)}, status=500)
+
+    async def _folder_tree_payload(
+        self, recipe_scanner: Any, cached_tree: Mapping[str, Any]
+    ) -> Dict[str, Any]:
+        """Merge empty on-disk folders and recursive counts into folder-tree data."""
+        from ...utils.recipes_paths import get_effective_recipes_dir
+
+        recipes_root = get_effective_recipes_dir()
+        folders: set[str] = set()
+
+        def collect(node: Mapping[str, Any], prefix: str = "") -> None:
+            for name, child in (node or {}).items():
+                rel = f"{prefix}/{name}" if prefix else str(name)
+                folders.add(rel)
+                if isinstance(child, Mapping):
+                    collect(child, rel)
+
+        collect(cached_tree)
+        if recipes_root and os.path.isdir(recipes_root):
+            for root, dirs, _files in os.walk(recipes_root):
+                dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+                for d in dirs:
+                    abs_dir = os.path.join(root, d)
+                    rel_dir = os.path.relpath(abs_dir, recipes_root).replace(os.sep, "/")
+                    folders.add(rel_dir)
+
+        rebuilt: Dict[str, Any] = {}
+        for folder in sorted(folders):
+            current = rebuilt
+            for part in folder.split("/"):
+                if part not in current:
+                    current[part] = {}
+                current = current[part]
+
+        cache = await recipe_scanner.get_cached_data()
+        item_folders: list[str] = []
+        for item in getattr(cache, "raw_data", []):
+            value = str(item.get("folder") or "").replace("\\", "/").strip("/")
+            item_folders.append("" if value == "." else value)
+
+        counts: Dict[str, int] = {
+            "": len(item_folders),
+        }
+        for rel in folders:
+            counts[rel] = sum(
+                1 for item_folder in item_folders if item_folder == rel or item_folder.startswith(f"{rel}/")
+            )
+        return {"success": True, "tree": rebuilt, "folder_counts": counts}
+
+    async def rename_folder(self, request: web.Request) -> web.Response:
+        """Rename a recipe subfolder on disk and rewrite sidecar asset paths."""
+        from ...utils.recipes_paths import get_effective_recipes_dir
+
+        try:
+            await self._ensure_dependencies_ready()
+            data = await request.json()
+            folder_path = str(data.get("folder_path") or "").strip()
+            new_name = str(data.get("name") or data.get("new_name") or "").strip()
+            if not folder_path or not new_name or new_name in (".", "..") or "/" in new_name or "\\" in new_name:
+                return web.json_response(
+                    {"success": False, "code": "invalid", "error": "Invalid folder name"}, status=400
+                )
+
+            recipes_root = get_effective_recipes_dir()
+            if not recipes_root:
+                return web.json_response(
+                    {"success": False, "code": "unresolved", "error": "Recipe root not configured"}, status=400
+                )
+            root_abs = os.path.abspath(recipes_root)
+            old_abs = os.path.abspath(folder_path)
+            if os.path.commonpath([root_abs, old_abs]) != root_abs or old_abs == root_abs:
+                return web.json_response(
+                    {"success": False, "code": "unresolved", "error": "Folder is outside the recipe root"}, status=400
+                )
+            if not os.path.isdir(old_abs):
+                return web.json_response(
+                    {"success": False, "code": "missing", "error": "Folder does not exist"}, status=404
+                )
+            new_abs = os.path.join(os.path.dirname(old_abs), new_name)
+            if os.path.exists(new_abs):
+                return web.json_response(
+                    {"success": False, "code": "target_exists", "error": "A folder with that name already exists here"},
+                    status=409,
+                )
+
+            os.rename(old_abs, new_abs)
+
+            for dirpath, _dirs, files in os.walk(new_abs):
+                rel_dir = os.path.relpath(dirpath, root_abs).replace(os.sep, "/")
+                if rel_dir == ".":
+                    rel_dir = ""
+                for filename in files:
+                    if not filename.lower().endswith(".recipe.json"):
+                        continue
+                    json_path = os.path.join(dirpath, filename)
+                    try:
+                        with open(json_path, "r", encoding="utf-8") as fh:
+                            sidecar = json.load(fh)
+                    except (OSError, ValueError):
+                        continue
+                    fp = sidecar.get("file_path")
+                    if isinstance(fp, str) and fp.startswith(old_abs + os.sep):
+                        sidecar["file_path"] = new_abs + fp[len(old_abs):]
+                    sidecar["folder"] = rel_dir
+                    try:
+                        with open(json_path, "w", encoding="utf-8") as fh:
+                            json.dump(sidecar, fh, indent=4, ensure_ascii=False)
+                    except OSError:
+                        pass
+
+            recipe_scanner = self._recipe_scanner_getter()
+            if recipe_scanner is not None:
+                await recipe_scanner.get_cached_data(force_refresh=True)
+
+            new_rel = os.path.relpath(new_abs, root_abs).replace(os.sep, "/")
+            old_rel = os.path.relpath(old_abs, root_abs).replace(os.sep, "/")
+            return web.json_response(
+                {
+                    "success": True,
+                    "renamed": True,
+                    "folder": new_rel,
+                    "previous_folder": old_rel,
+                    "folder_path": new_abs,
+                }
+            )
+        except Exception as exc:
+            self._logger.error("Error renaming recipe folder: %s", exc, exc_info=True)
+            return web.json_response({"success": False, "error": str(exc)}, status=500)
+
+    @staticmethod
+    def _recipe_folder_manifest(folder_abs: str) -> Dict[str, Any]:
+        """Describe what deleting a recipe folder subtree would remove.
+
+        Recipe JSON files block the delete just like model weight files do on
+        model pages: folder deletion must never cascade over recipes and bypass
+        per-recipe deletion/undo bookkeeping. Stray non-recipe files are counted
+        so the confirmation dialog can warn before removing them.
+        """
+        recipe_count = 0
+        file_count = 0
+        dir_count = 0
+        symlink_count = 0
+        total_bytes = 0
+        for dirpath, dirnames, filenames in os.walk(folder_abs):
+            for name in dirnames:
+                full_path = os.path.join(dirpath, name)
+                if os.path.islink(full_path):
+                    symlink_count += 1
+                else:
+                    dir_count += 1
+            for name in filenames:
+                full_path = os.path.join(dirpath, name)
+                if os.path.islink(full_path):
+                    symlink_count += 1
+                    continue
+                if name.lower().endswith(".recipe.json"):
+                    recipe_count += 1
+                else:
+                    file_count += 1
+                try:
+                    total_bytes += os.path.getsize(full_path)
+                except OSError:  # pragma: no cover - defensive
+                    pass
+        return {
+            "recipe_count": recipe_count,
+            "file_count": file_count,
+            "dir_count": dir_count,
+            "symlink_count": symlink_count,
+            "total_bytes": total_bytes,
+            "restorable": (
+                recipe_count == 0
+                and file_count == 0
+                and dir_count == 0
+                and symlink_count == 0
+            ),
+        }
+
+    async def delete_folder(self, request: web.Request) -> web.Response:
+        """Delete an empty recipe subfolder on disk.
+
+        Folders holding recipe JSON files are refused (`not_empty`); callers
+        delete or move those recipes first. The recipe root itself is protected.
+        """
+        from ...utils.recipes_paths import get_effective_recipes_dir
+
+        try:
+            await self._ensure_dependencies_ready()
+            try:
+                data = await request.json()
+            except Exception:
+                return web.json_response(
+                    {"success": False, "error": "Invalid JSON body"}, status=400
+                )
+            folder_path = str(data.get("folder_path") or "").strip()
+            if not folder_path:
+                return web.json_response(
+                    {"success": False, "error": "Folder path is required"}, status=400
+                )
+            dry_raw = data.get("dry_run", False)
+            dry_run = dry_raw is True or str(dry_raw).lower() in ("1", "true")
+
+            recipes_root = get_effective_recipes_dir()
+            if not recipes_root:
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "unresolved",
+                        "error": "Recipe root not configured",
+                    },
+                    status=400,
+                )
+            root_abs = os.path.abspath(recipes_root)
+            folder_abs = os.path.abspath(folder_path)
+            try:
+                common_root = os.path.commonpath([root_abs, folder_abs])
+            except ValueError:
+                common_root = ""
+            if common_root != root_abs:
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "unresolved",
+                        "error": "Folder is outside the recipe root",
+                    },
+                    status=400,
+                )
+            if folder_abs == root_abs:
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "protected",
+                        "error": "The recipe root itself cannot be deleted",
+                    },
+                    status=400,
+                )
+            if os.path.islink(folder_abs):
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "symlink",
+                        "error": "Symlinked folders cannot be deleted",
+                    },
+                    status=400,
+                )
+            rel_folder = os.path.relpath(folder_abs, root_abs).replace(os.sep, "/")
+            if not os.path.isdir(folder_abs):
+                if dry_run:
+                    return web.json_response(
+                        {
+                            "success": False,
+                            "code": "missing",
+                            "error": "Folder no longer exists",
+                        },
+                        status=404,
+                    )
+                recipe_scanner = self._recipe_scanner_getter()
+                if recipe_scanner is not None:
+                    await recipe_scanner.get_cached_data(force_refresh=True)
+                return web.json_response(
+                    {
+                        "success": True,
+                        "code": "missing",
+                        "already_missing": True,
+                        "folder": rel_folder,
+                        "folder_path": folder_abs.replace(os.sep, "/"),
+                    },
+                    status=200,
+                )
+
+            manifest = self._recipe_folder_manifest(folder_abs)
+            if manifest["recipe_count"] > 0:
+                count = manifest["recipe_count"]
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "not_empty",
+                        "error": (
+                            f"Folder still contains recipes: {count}; "
+                            "move or delete them first"
+                        ),
+                        "folder": rel_folder,
+                        "folder_path": folder_abs.replace(os.sep, "/"),
+                        "manifest": manifest,
+                        **manifest,
+                    },
+                    status=409,
+                )
+            if dry_run:
+                return web.json_response(
+                    {
+                        "success": True,
+                        "dry_run": True,
+                        "folder": rel_folder,
+                        "folder_path": folder_abs.replace(os.sep, "/"),
+                        **manifest,
+                    },
+                    status=200,
+                )
+
+            shutil.rmtree(folder_abs)
+            recipe_scanner = self._recipe_scanner_getter()
+            if recipe_scanner is not None:
+                await recipe_scanner.get_cached_data(force_refresh=True)
+            return web.json_response(
+                {
+                    "success": True,
+                    "folder": rel_folder,
+                    "folder_path": folder_abs.replace(os.sep, "/"),
+                    **manifest,
+                },
+                status=200,
+            )
+        except Exception as exc:
+            self._logger.error("Error deleting recipe folder: %s", exc, exc_info=True)
+            return web.json_response({"success": False, "error": str(exc)}, status=500)
+
+    async def forget_folder(self, request: web.Request) -> web.Response:
+        """Drop cached records for a recipe folder that no longer exists on disk."""
+        from ...utils.recipes_paths import get_effective_recipes_dir
+
+        try:
+            await self._ensure_dependencies_ready()
+            data: Dict[str, Any] = {}
+            if request.method == "POST":
+                try:
+                    data = await request.json()
+                except Exception:
+                    data = {}
+            folder = str(
+                data.get("folder") or request.query.get("folder") or ""
+            ).strip().strip("/\\")
+            if not folder:
+                return web.json_response(
+                    {"success": False, "error": "Folder is required"}, status=400
+                )
+
+            recipes_root = get_effective_recipes_dir()
+            if not recipes_root:
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "unresolved",
+                        "error": "Recipe root not configured",
+                    },
+                    status=400,
+                )
+            root_abs = os.path.abspath(recipes_root)
+            folder_abs = os.path.abspath(os.path.join(root_abs, folder))
+            try:
+                common_root = os.path.commonpath([root_abs, folder_abs])
+            except ValueError:
+                common_root = ""
+            if common_root != root_abs or folder_abs == root_abs:
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "unresolved",
+                        "error": "Folder is outside the recipe root",
+                    },
+                    status=400,
+                )
+            if os.path.exists(folder_abs):
+                return web.json_response(
+                    {
+                        "success": False,
+                        "code": "exists",
+                        "error": "The folder is back on disk. Delete it instead.",
+                    },
+                    status=409,
+                )
+
+            recipe_scanner = self._recipe_scanner_getter()
+            if recipe_scanner is not None:
+                await recipe_scanner.get_cached_data(force_refresh=True)
+            return web.json_response(
+                {"success": True, "folder": folder.replace(os.sep, "/")}, status=200
+            )
+        except Exception as exc:
+            self._logger.error("Error forgetting recipe folder: %s", exc, exc_info=True)
             return web.json_response({"success": False, "error": str(exc)}, status=500)
 
     async def get_unified_folder_tree(self, request: web.Request) -> web.Response:
@@ -671,7 +1082,8 @@ class RecipeQueryHandler:
                 raise RuntimeError("Recipe scanner unavailable")
 
             folder_tree = await recipe_scanner.get_folder_tree()
-            return web.json_response({"success": True, "tree": folder_tree})
+            payload = await self._folder_tree_payload(recipe_scanner, folder_tree)
+            return web.json_response(payload)
         except Exception as exc:
             self._logger.error(
                 "Error retrieving unified recipe folder tree: %s", exc, exc_info=True

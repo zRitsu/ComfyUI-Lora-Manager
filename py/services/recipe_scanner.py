@@ -1458,14 +1458,15 @@ class RecipeScanner:
         if item.get("file_name"):
             entry["file_name"] = item["file_name"]
 
+        item_model_name = item.get("model_name")
+        if item_model_name:
+            entry["name"] = item_model_name
+            entry["modelName"] = item_model_name
+
         civitai = item.get("civitai")
         if isinstance(civitai, dict):
             if civitai.get("id") is not None:
                 entry["modelVersionId"] = civitai["id"]
-            # modelName comes from the item, NOT civitai.model.name — the slim
-            # civitai payload drops model.name entirely.
-            if item.get("model_name"):
-                entry["modelName"] = item["model_name"]
             if civitai.get("name"):
                 entry["modelVersionName"] = civitai["name"]
 
@@ -1480,7 +1481,9 @@ class RecipeScanner:
         name/version/id/type/baseModel/file_name/hash; widget-style entries
         additionally carry modelName/modelVersionName. Keys are only updated
         when they already exist on the entry (or written fresh for the
-        identifier key when neither identifier form exists).
+        identifier key when neither identifier form exists). ``sub_type`` is
+        refreshed whenever the matched item carries a valid value so loader
+        selection follows the newly matched model.
         """
         # Snapshot the pre-rematch state so the association can be restored
         # later (undo), mirroring the manual reconnect flow. Never nest
@@ -1500,6 +1503,10 @@ class RecipeScanner:
 
         if item.get("file_name"):
             entry["file_name"] = item["file_name"]
+
+        item_sub_type = item.get("sub_type")
+        if item_sub_type in VALID_CHECKPOINT_SUB_TYPES:
+            entry["sub_type"] = item_sub_type
 
         civitai = item.get("civitai")
         civ_name = civitai.get("name") if isinstance(civitai, dict) else None
@@ -3400,6 +3407,27 @@ class RecipeScanner:
             else:
                 checkpoint.setdefault("inLibrary", False)
 
+            if (
+                not checkpoint.get("sub_type")
+                and checkpoint.get("inLibrary")
+                and checkpoint.get("localPath")
+            ):
+                resolver = getattr(
+                    self._checkpoint_scanner, "resolve_sub_type_for_path", None
+                )
+                resolved_sub_type = (
+                    resolver(checkpoint["localPath"]) if callable(resolver) else None
+                )
+                if (
+                    resolved_sub_type not in VALID_CHECKPOINT_SUB_TYPES
+                    and version_entry
+                ):
+                    candidate = version_entry.get("sub_type")
+                    if candidate in VALID_CHECKPOINT_SUB_TYPES:
+                        resolved_sub_type = candidate
+                if resolved_sub_type in VALID_CHECKPOINT_SUB_TYPES:
+                    checkpoint["sub_type"] = resolved_sub_type
+
             if checkpoint.get("preview_url"):
                 checkpoint["preview_url"] = self._normalize_preview_url(
                     checkpoint["preview_url"]
@@ -3590,6 +3618,8 @@ class RecipeScanner:
         bypass_filters: bool = True,
         folder: str | None = None,
         recursive: bool = True,
+        paths_only: bool = False,
+        paths_key: str = "id",
     ):
         """Get paginated and filtered recipe data
 
@@ -3858,6 +3888,22 @@ class RecipeScanner:
                 seed = order if order.lower() not in ("asc", "desc") else None
                 rng = random.Random(seed or "random")
                 rng.shuffle(filtered_data)
+
+        if paths_only:
+            key = paths_key if paths_key in ("id", "file_path") else "id"
+            paths = [
+                str(item.get(key))
+                for item in filtered_data
+                if item.get(key)
+            ]
+            return {
+                "paths": paths,
+                "total": len(paths),
+                "items": [],
+                "page": page,
+                "page_size": page_size,
+                "total_pages": 0,
+            }
 
         # Calculate pagination
         total_items = len(filtered_data)
@@ -4169,10 +4215,21 @@ class RecipeScanner:
                     lora_entry["hash"] = sha_value.lower()
 
                 civitai_info = target_lora.get("civitai") or {}
+                civitai_model = (
+                    civitai_info.get("model")
+                    if isinstance(civitai_info, dict)
+                    else None
+                )
+                civitai_model_name = (
+                    civitai_model.get("name")
+                    if isinstance(civitai_model, dict)
+                    else ""
+                )
+                resolved_name = target_lora.get("model_name") or civitai_model_name
+                if resolved_name:
+                    lora_entry["name"] = resolved_name
+                    lora_entry["modelName"] = resolved_name
                 if civitai_info:
-                    lora_entry["modelName"] = civitai_info.get("model", {}).get(
-                        "name", ""
-                    )
                     lora_entry["modelVersionName"] = civitai_info.get("name", "")
                     lora_entry["modelVersionId"] = civitai_info.get("id")
 
@@ -4340,8 +4397,8 @@ class RecipeScanner:
         then the matched local checkpoint is written back following the same
         pinned key set as ``_write_rematch_checkpoint_entry``. ``file_name``
         keeps the user-entered ``target_name`` (the same convention as the
-        LoRA reconnect), while hash/name/version/baseModel/identifier are
-        refreshed from the local item. The fingerprint is untouched — it is
+        LoRA reconnect), while hash/name/version/baseModel/identifier/sub_type
+        are refreshed from the local item. The fingerprint is untouched — it is
         computed over LoRAs only.
 
         Returns:
@@ -4384,7 +4441,7 @@ class RecipeScanner:
 
                 self._write_rematch_checkpoint_entry(checkpoint, target_checkpoint)
 
-                # The write-back only refreshes keys the entry already has;
+                # The write-back only refreshes existing keys (plus sub_type);
                 # a manual reconnect must also backfill the display keys so a
                 # sparse parser-style entry renders properly after the swap.
                 if not checkpoint.get("name") and target_checkpoint.get("model_name"):
@@ -4734,16 +4791,19 @@ class RecipeScanner:
     async def update_lora_filename_by_hash(
         self,
         hash_value: str,
-        new_file_name: str,
+        new_file_name: Optional[str],
         *,
         hash_index: Optional[Dict[str, List[Dict[str, Any]]]] = None,
         defer_maintenance: bool = False,
+        display_name: Optional[str] = None,
     ) -> Tuple[int, int]:
-        """Update file_name in all recipes that contain a LoRA with the specified hash.
+        """Update a LoRA's stored identity in recipes that match the hash.
 
         Args:
             hash_value: The SHA256 hash value of the LoRA
             new_file_name: The new file_name to set
+            display_name: Optional display/model name to sync into ``name`` and
+                ``modelName`` fields carried by recipe entries.
             hash_index: Optional prebuilt index from
                 :meth:`build_lora_hash_index`. When given, the O(recipes)
                 cache scan (and its folder-metadata walk) is skipped and the
@@ -4755,7 +4815,7 @@ class RecipeScanner:
         Returns:
             Tuple[int, int]: (number of recipes updated in files, number of recipes updated in cache)
         """
-        if not hash_value or not new_file_name:
+        if not hash_value or (not new_file_name and not display_name):
             return 0, 0
 
         # Always use lowercase hash for consistency
@@ -4785,9 +4845,16 @@ class RecipeScanner:
                 if not isinstance(lora, dict):
                     continue
                 if (lora.get("hash") or "").lower() == hash_value:
-                    if lora.get("file_name") != new_file_name:
+                    if new_file_name and lora.get("file_name") != new_file_name:
                         lora["file_name"] = new_file_name
                         has_match = True
+                    if display_name:
+                        if lora.get("name") != display_name:
+                            lora["name"] = display_name
+                            has_match = True
+                        if lora.get("modelName") != display_name:
+                            lora["modelName"] = display_name
+                            has_match = True
 
             if has_match:
                 recipes_to_update.append(recipe)
@@ -4826,6 +4893,18 @@ class RecipeScanner:
             self._schedule_resort()
 
         return file_updated_count, cache_updated_count
+
+    async def update_lora_display_name_by_hash(
+        self,
+        hash_value: str,
+        display_name: str,
+    ) -> Tuple[int, int]:
+        """Sync a renamed LoRA display name into every recipe entry by hash."""
+        return await self.update_lora_filename_by_hash(
+            hash_value,
+            "",
+            display_name=display_name,
+        )
 
     async def find_recipes_by_fingerprint(self, fingerprint: str) -> List[Dict[str, Any]]:
         """Find recipes with a matching fingerprint

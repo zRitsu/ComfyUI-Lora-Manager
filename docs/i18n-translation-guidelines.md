@@ -521,6 +521,19 @@ predate this policy.
 > placeholder remains in these keys; unrelated pre-existing placeholders such as
 > `widget.samplingProgress` are unchanged.
 
+> **Status (2026-12, centralized library nouns):** the Studio Console's shared library frame
+> replaced model-specific copy with noun-aware strings, adding 35 keys across
+> `header.filter.titleNoun`, `webui.search.placeholderNoun`,
+> `webui.recipes.{menu.viewDetails,bulkDeleteOne,bulkDeleteCount,bulkDeleteCta,bulkDoneSummary}`,
+> `webui.library.{moveTitleManyItems,nouns.*,confirmDeleteNounTitle,confirmDeleteNounBody,confirmBulkDeleteNounTitle,confirmBulkDeleteNounBody,bulkDeleteNounLabel,bulkDoneNounSummary,movedNoun,deletedNounToast,copyEmbeddingSyntaxLabel}`
+> and `webui.bulk.{tagDialogSummaryRecipes,tagDialogSummaryItems}`. All 35 are now translated
+> in the 8 maintained locales (`zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `ru`); `he`/`ar`
+> keep their permanent placeholders. The `nouns.singular` / `nouns.plural` tokens reuse each
+> locale's established model-type nouns (CJK keeps `LoRA` / `Checkpoint` / `Embedding`
+> invariant; `fr` keeps `Recipe` / `Recipes`), and the Russian templates avoid number-case
+> adjacency with count labels. No `[TODO: Translate]` placeholder remains in the maintained
+> locales.
+
 ---
 
 ## 1. Hard rules (do not violate)
@@ -1775,6 +1788,20 @@ locales (the sibling `creditRequired` has always been translated).
    the offending keys only — do not touch unrelated lines.
 4. If the bug is in `en.json` itself (R9), fix the source first, then re-sync and update all
    maintained locales.
+
+### Studio Console (WebUI rewrite) batch — completed 2026-12-27
+All **1,075** pending keys introduced for the new Studio Console SPA (`webui.*` plus the
+new `sidebar.*`, `header.*`, `modals.*`, `common.*`, `toast.*`, `uiHelpers.*` and
+`settings.*` leaves; `webui.support.note` was already localized) were translated in the
+8 maintained locales (`zh-CN`, `zh-TW`, `ja`, `ko`, `fr`, `de`, `es`, `ru` — 8,600
+strings total) using the existing §2 term maps and each locale's established
+terminology (`Recipe`, `Checkpoint`, `Embedding`, `Diffusion Model`, `trigger words`,
+`base model`, `metadata`, `hash`, `bulk`, `duplicates`, etc.). The community-maintained
+`he` / `ar` locales were intentionally skipped and keep their `[TODO: Translate]`
+placeholders (which render English). New UI strings reuse existing terms; no extra §2
+map was needed. Re-run `python scripts/sync_translation_keys.py` only to add
+placeholders for genuinely new or reworded source strings, then translate them only
+when the owner asks.
 
 ### Verification
 ```bash

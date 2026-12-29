@@ -1432,6 +1432,45 @@ async def test_get_paginated_data_normalizes_legacy_checkpoint(recipe_scanner):
     assert checkpoint["name"] == "legacy.safetensors"
     assert checkpoint["file_name"] == "legacy"
 
+
+@pytest.mark.asyncio
+async def test_get_paginated_data_paths_only_returns_matching_recipe_ids(recipe_scanner):
+    scanner, _ = recipe_scanner
+    for recipe_id, title in [("recipe-a", "Alpha"), ("recipe-b", "Beta")]:
+        await scanner.add_recipe(
+            {
+                "id": recipe_id,
+                "file_path": str(Path(config.loras_roots[0]) / f"{recipe_id}.webp"),
+                "title": title,
+                "modified": 0.0,
+                "created_date": 0.0,
+                "loras": [],
+            }
+        )
+    await asyncio.sleep(0)
+    await _wait_for_resort(scanner)
+
+    result = await scanner.get_paginated_data(
+        page=1,
+        page_size=1,
+        search="alpha",
+        paths_only=True,
+    )
+
+    assert result["paths"] == ["recipe-a"]
+    assert result["total"] == 1
+    assert result["items"] == []
+
+    by_file_path = await scanner.get_paginated_data(
+        page=1,
+        page_size=1,
+        search="beta",
+        paths_only=True,
+        paths_key="file_path",
+    )
+    assert by_file_path["paths"] == [str(Path(config.loras_roots[0]) / "recipe-b.webp")]
+    assert by_file_path["total"] == 1
+
 @pytest.mark.asyncio
 async def test_get_recipe_by_id_handles_non_dict_checkpoint(recipe_scanner):
     scanner, _ = recipe_scanner
@@ -1997,6 +2036,42 @@ async def test_update_lora_filename_by_hash_updates_affected_recipes(
     cache = await scanner.get_cached_data()
     cached1 = next(r for r in cache.raw_data if r["id"] == recipe1_id)
     assert cached1["loras"][0]["file_name"] == new_name
+
+
+@pytest.mark.asyncio
+async def test_update_lora_display_name_by_hash_refreshes_recipe_names(
+    tmp_path: Path, recipe_scanner
+):
+    scanner, _ = recipe_scanner
+    recipes_dir = Path(config.loras_roots[0]) / "recipes"
+    recipes_dir.mkdir(parents=True, exist_ok=True)
+
+    recipe_id = "recipe-display-name"
+    recipe_path = recipes_dir / f"{recipe_id}.recipe.json"
+    recipe_data = {
+        "id": recipe_id,
+        "file_path": str(tmp_path / "img.png"),
+        "title": "Recipe",
+        "modified": 0.0,
+        "created_date": 0.0,
+        "loras": [
+            {"name": "Old Name", "modelName": "Old Name", "file_name": "old", "hash": "hash1"},
+            {"name": "Other", "file_name": "other", "hash": "hash2"},
+        ],
+    }
+    recipe_path.write_text(json.dumps(recipe_data))
+    await scanner.add_recipe(dict(recipe_data))
+
+    file_count, cache_count = await scanner.update_lora_display_name_by_hash(
+        "HASH1", "Corrected Name"
+    )
+
+    assert (file_count, cache_count) == (1, 1)
+    persisted = json.loads(recipe_path.read_text())
+    assert persisted["loras"][0]["name"] == "Corrected Name"
+    assert persisted["loras"][0]["modelName"] == "Corrected Name"
+    assert persisted["loras"][0]["file_name"] == "old"
+    assert persisted["loras"][1]["name"] == "Other"
 
 
 @pytest.mark.asyncio
@@ -5656,3 +5731,110 @@ def test_sync_init_reports_error_broadcast(
     assert messages[0]["status"] == "started"
     assert messages[-1]["status"] == "error"
     assert messages[-1]["error"] == "boom"
+
+
+async def test_enrich_checkpoint_entry_backfills_missing_sub_type(tmp_path: Path):
+    resolver_paths: list[str] = []
+
+    def _resolve_sub_type(file_path):
+        resolver_paths.append(file_path)
+        return "diffusion_model" if "/unet/" in file_path else "checkpoint"
+
+    fake_cp_scanner = SimpleNamespace(
+        has_hash=lambda _h: True,
+        get_path_by_hash=lambda _h: "/models/unet/krea.safetensors",
+        get_preview_url_by_hash=lambda _h: "",
+        resolve_sub_type_for_path=_resolve_sub_type,
+        _cache=SimpleNamespace(version_index={}),
+    )
+    scanner, _, _ = _make_rematch_scanner([], [], tmp_path)
+    scanner._checkpoint_scanner = fake_cp_scanner  # pyright: ignore[reportAttributeAccessIssue]
+
+    legacy_entry = scanner._enrich_checkpoint_entry({"hash": "abc", "name": "krea"})
+    assert legacy_entry["sub_type"] == "diffusion_model"
+
+    explicit_entry = scanner._enrich_checkpoint_entry(
+        {"hash": "abc", "name": "krea", "sub_type": "checkpoint"}
+    )
+    assert explicit_entry["sub_type"] == "checkpoint"
+    assert len(resolver_paths) == 1
+
+
+async def test_enrich_checkpoint_entry_skips_sub_type_when_not_in_library(tmp_path: Path):
+    fake_cp_scanner = SimpleNamespace(
+        has_hash=lambda _h: False,
+        get_path_by_hash=lambda _h: None,
+        get_preview_url_by_hash=lambda _h: "",
+        resolve_sub_type_for_path=lambda _p: "diffusion_model",
+        _cache=SimpleNamespace(version_index={}),
+    )
+    scanner, _, _ = _make_rematch_scanner([], [], tmp_path)
+    scanner._checkpoint_scanner = fake_cp_scanner  # pyright: ignore[reportAttributeAccessIssue]
+
+    enriched = scanner._enrich_checkpoint_entry({"hash": "missing"})
+    assert enriched["inLibrary"] is False
+    assert "sub_type" not in enriched
+
+
+async def test_enrich_checkpoint_entry_version_fallback_sub_type(tmp_path: Path):
+    version_item = {
+        "file_path": "/models/unet/krea.safetensors",
+        "sub_type": "diffusion_model",
+        "sha256": "abc",
+    }
+    fake_cp_scanner = SimpleNamespace(
+        has_hash=lambda _h: False,
+        get_path_by_hash=lambda _h: None,
+        get_preview_url_by_hash=lambda _h: "",
+        resolve_sub_type_for_path=lambda _p: None,
+        _cache=SimpleNamespace(version_index={99: version_item}),
+    )
+    scanner, _, _ = _make_rematch_scanner([], [], tmp_path)
+    scanner._checkpoint_scanner = fake_cp_scanner  # pyright: ignore[reportAttributeAccessIssue]
+
+    enriched = scanner._enrich_checkpoint_entry({"modelVersionId": 99})
+    assert enriched["sub_type"] == "diffusion_model"
+
+
+async def test_write_rematch_checkpoint_entry_refreshes_sub_type(tmp_path: Path):
+    scanner, _, _ = _make_rematch_scanner([], [], tmp_path)
+    original_entry = {
+        "hash": "oldhash",
+        "file_name": "old.safetensors",
+        "sub_type": "checkpoint",
+        "modelVersionId": 1,
+    }
+    entry = dict(original_entry)
+    item = _civitai_checkpoint_item(
+        sha256="d" * 64,
+        version_id=333,
+        name="krea-v1",
+        model_name="Krea 2",
+        file_name="krea.safetensors",
+    )
+    item["sub_type"] = "diffusion_model"
+
+    scanner._write_rematch_checkpoint_entry(entry, item)
+
+    assert entry["sub_type"] == "diffusion_model"
+    assert entry["reconnectSnapshot"] == original_entry
+
+    sparse_entry = {"hash": "oldhash", "file_name": "old.safetensors"}
+    scanner._write_rematch_checkpoint_entry(sparse_entry, item)
+    assert sparse_entry["sub_type"] == "diffusion_model"
+    assert "sub_type" not in sparse_entry["reconnectSnapshot"]
+
+
+def test_populate_checkpoint_from_local_copies_sub_type():
+    from py.recipes.base import RecipeMetadataParser
+
+    checkpoint = {"name": "krea", "type": "checkpoint"}
+    RecipeMetadataParser.populate_checkpoint_from_local(
+        checkpoint,
+        {
+            "file_path": "/models/unet/krea.safetensors",
+            "file_name": "krea",
+            "sub_type": "diffusion_model",
+        },
+    )
+    assert checkpoint["sub_type"] == "diffusion_model"
