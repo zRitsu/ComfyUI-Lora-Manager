@@ -92,9 +92,26 @@ function persistHistory(entries: TaskEntry[]): void {
 export const useTaskStore = defineStore('tasks', () => {
   const items = ref<TaskEntry[]>([])
   const history = ref<TaskEntry[]>(loadPersistedHistory())
-  const collapsed = ref<boolean>(false)
+  // Collapse state is split so transient overlays (detail sheet, Bell Task Center) never
+  // overwrite the user's own preference and can restore the previous layout when closed.
+  const collapsedByUser = ref<boolean>(false)
+  const temporaryCollapseReasons = ref<Set<string>>(new Set())
+  const temporarilyCollapsed = computed(() => temporaryCollapseReasons.value.size > 0)
+  const collapsed = computed(() => collapsedByUser.value || temporarilyCollapsed.value)
 
   watch(history, (entries) => persistHistory(entries), { deep: true, flush: 'sync' })
+
+  // A finished run that empties the Dock ends the task session: the next run starts expanded
+  // unless the user explicitly collapses it again while tasks are visible. Overlay suppression
+  // is owned by the overlays themselves and is intentionally left alone here.
+  watch(
+    () => items.value.length,
+    (length) => {
+      if (length > 0) return
+      collapsedByUser.value = false
+    },
+    { flush: 'sync' },
+  )
 
   const activeCount = computed(
     () => items.value.filter((task) => task.status === 'running' || task.status === 'paused').length,
@@ -188,12 +205,18 @@ export const useTaskStore = defineStore('tasks', () => {
     }
   }
 
+  function pruneRetryHandlers(): void {
+    for (const id of Array.from(retryHandlers.keys())) {
+      const live =
+        items.value.some((task) => task.id === id) ||
+        history.value.some((entry) => entry.id === id)
+      if (!live) retryHandlers.delete(id)
+    }
+  }
+
   function clearCompleted(): void {
-    const remainingIds = new Set(
-      items.value.filter((task) => !FINISHED_STATUSES.has(task.status)).map((task) => task.id),
-    )
     for (const task of items.value) {
-      if (!FINISHED_STATUSES.has(task.status)) continue
+      if (task.status !== 'completed') continue
       const timer = timers.get(task.id)
       if (timer !== undefined) {
         clearTimeout(timer)
@@ -201,18 +224,39 @@ export const useTaskStore = defineStore('tasks', () => {
       }
       cancelHandlers.delete(task.id)
       pauseHandlers.delete(task.id)
-      actionHandlers.delete(task.id)
     }
-    items.value = items.value.filter((task) => !FINISHED_STATUSES.has(task.status))
-    history.value = []
+    items.value = items.value.filter((task) => task.status !== 'completed')
+    // Keep failed, cancelled and rate-limited entries so users do not lose diagnostics or retry
+    // actions when clearing successful runs from History.
+    history.value = history.value.filter((entry) => entry.status !== 'completed')
     pruneActionHandlers()
-    for (const id of Array.from(retryHandlers.keys())) {
-      if (!remainingIds.has(id)) retryHandlers.delete(id)
-    }
+    pruneRetryHandlers()
   }
 
+  function dismissHistoryEntry(id: string, createdAt: number): boolean {
+    const next = history.value.filter((entry) => entry.id !== id || entry.createdAt !== createdAt)
+    if (next.length === history.value.length) return false
+    history.value = next
+    pruneActionHandlers()
+    pruneRetryHandlers()
+    return true
+  }
+
+  /** User intent: the Dock collapse button, or an explicit expand (pill / toast action). */
   function setCollapsed(value: boolean): void {
-    collapsed.value = value
+    collapsedByUser.value = value
+    if (!value) temporaryCollapseReasons.value = new Set()
+  }
+
+  /**
+   * Transient suppression owned by an overlay (e.g. detail sheet, Bell Task Center).
+   * Multiple overlays can hold a reason at once; removing one restores the user's state.
+   */
+  function setTemporaryCollapsed(reason: string, value: boolean): void {
+    const next = new Set(temporaryCollapseReasons.value)
+    if (value) next.add(reason)
+    else next.delete(reason)
+    temporaryCollapseReasons.value = next
   }
 
   function registerCancelHandler(id: string, handler: () => void | Promise<void>): void {
@@ -221,6 +265,10 @@ export const useTaskStore = defineStore('tasks', () => {
 
   function unregisterCancelHandler(id: string): void {
     cancelHandlers.delete(id)
+  }
+
+  function hasCancelHandler(id: string): boolean {
+    return cancelHandlers.has(id)
   }
 
   async function cancelTask(id: string): Promise<void> {
@@ -346,6 +394,10 @@ export const useTaskStore = defineStore('tasks', () => {
     if (handler) await handler()
   }
 
+  function hasPauseHandler(id: string): boolean {
+    return pauseHandlers.has(id)
+  }
+
   function registerRetryHandler(id: string, handler: (entry: TaskEntry) => void | Promise<void>): void {
     retryHandlers.set(id, handler)
   }
@@ -366,7 +418,7 @@ export const useTaskStore = defineStore('tasks', () => {
     }
   }
 
-  const retryFallbacks = new Map<string, (entry: TaskEntry) => Promise<void>>([
+  const retryFallbacks = new Map<string, (entry: TaskEntry) => void | Promise<void>>([
     [
       'download-batch',
       async (entry) => {
@@ -376,6 +428,13 @@ export const useTaskStore = defineStore('tasks', () => {
       },
     ],
   ])
+
+  function registerRetryFallback(
+    kind: string,
+    handler: (entry: TaskEntry) => void | Promise<void>,
+  ): void {
+    retryFallbacks.set(kind, handler)
+  }
 
   const actionHandlers = new Map<string, () => void>()
 
@@ -421,19 +480,26 @@ export const useTaskStore = defineStore('tasks', () => {
     items,
     history,
     collapsed,
+    collapsedByUser,
+    temporarilyCollapsed,
     activeCount,
     hasActive,
     upsert,
     patch,
     remove,
     clearCompleted,
+    dismissHistoryEntry,
     setCollapsed,
+    setTemporaryCollapsed,
     registerCancelHandler,
     unregisterCancelHandler,
+    hasCancelHandler,
     cancelTask,
     registerPauseHandler,
+    hasPauseHandler,
     togglePauseTask,
     registerRetryHandler,
+    registerRetryFallback,
     hasRetryHandler,
     retryTask,
     registerActionHandler,

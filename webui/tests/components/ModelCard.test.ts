@@ -286,25 +286,15 @@ describe('ModelCard — activation and keyboard', () => {
     ])
   })
 
-  it('activates on Enter and Space and prevents the default scroll/click', () => {
+  it('activates from the dedicated open button', async () => {
     const { wrapper, model } = mountCard()
-    const card = wrapper.get('[data-testid="model-card"]')
-
-    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
-    card.element.dispatchEvent(enter)
-    expect(enter.defaultPrevented).toBe(true)
-
-    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
-    card.element.dispatchEvent(space)
-    expect(space.defaultPrevented).toBe(true)
-
-    expect(wrapper.emitted('activate')).toEqual([
-      [model, { shiftKey: false }],
-      [model, { shiftKey: false }],
-    ])
+    const open = wrapper.get('[data-testid="card-open"]')
+    expect(open.element.tagName).toBe('BUTTON')
+    await open.trigger('click')
+    expect(wrapper.emitted('activate')).toEqual([[model, { shiftKey: false }]])
   })
 
-  it('does not treat Enter/Space on a nested control as card activation', async () => {
+  it('does not treat keyboard activation on a nested control as card activation', async () => {
     const { wrapper } = mountCard()
     await wrapper.get('[data-testid="card-favorite"]').trigger('keydown', { key: 'Enter' })
     expect(wrapper.emitted('activate')).toBeUndefined()
@@ -316,14 +306,18 @@ describe('ModelCard — activation and keyboard', () => {
     expect(wrapper.emitted('activate')).toBeUndefined()
   })
 
-  it('exposes role=button, tabindex and a descriptive aria-label', () => {
+  it('uses a dedicated open button instead of making the whole card a button', () => {
     const { wrapper } = mountCard()
     const card = wrapper.get('[data-testid="model-card"]')
-    expect(card.attributes('role')).toBe('button')
-    expect(card.attributes('tabindex')).toBe('0')
-    expect(card.attributes('aria-label')).toContain('Anime Style LoRA')
+    expect(card.attributes('role')).toBeUndefined()
+    expect(card.attributes('tabindex')).toBeUndefined()
+    expect(card.attributes('aria-label')).toBeUndefined()
     expect(card.attributes('aria-pressed')).toBeUndefined()
     expect(card.attributes('data-file-path')).toBe('anime/anime_style.safetensors')
+    const open = wrapper.get('[data-testid="card-open"]')
+    expect(open.attributes('aria-label')).toContain('Anime Style LoRA')
+    expect(open.attributes('aria-pressed')).toBeUndefined()
+    expect(open.element.closest('[role="button"]')).toBeNull()
   })
 
   it('supports a class attribute passthrough / caller test hooks', () => {
@@ -342,7 +336,8 @@ describe('ModelCard — bulk mode', () => {
     expect(checkbox.element.closest('[data-slot="top-right"]')).not.toBeNull()
     expect(wrapper.find('[data-testid="card-hover-pill"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="model-card"]').classes()).not.toContain('is-selected')
-    expect(wrapper.get('[data-testid="model-card"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('[data-testid="model-card"]').attributes('aria-pressed')).toBeUndefined()
+    expect(wrapper.find('[data-testid="card-open"]').exists()).toBe(false)
     expect(wrapper.get('[data-testid="model-card"]').attributes('data-bulk-mode')).toBe('true')
   })
 
@@ -351,8 +346,8 @@ describe('ModelCard — bulk mode', () => {
     const card = wrapper.get('[data-testid="model-card"]')
     expect(card.classes()).toContain('is-selected')
     expect(card.attributes('data-selected')).toBe('true')
-    expect(card.attributes('aria-pressed')).toBe('true')
-    expect(card.attributes('aria-label')).toBe('Deselect Anime Style LoRA')
+    expect(card.attributes('aria-pressed')).toBeUndefined()
+    expect(card.attributes('aria-label')).toBeUndefined()
     expect(wrapper.find('[data-testid="card-selected-ring"]').exists()).toBe(false)
     expect(wrapper.findAll('.lm-card-cover')).toHaveLength(1)
 
@@ -441,20 +436,20 @@ describe('ModelCard — favorite, source, copy actions', () => {
     const globe = wrapper.get('[data-testid="card-open-source"]')
     expect(globe.attributes('disabled')).toBeDefined()
     expect(globe.attributes('aria-disabled')).toBe('true')
-    expect(globe.attributes('aria-label')).toBe('Not available from CivitAI')
-    expect(globe.attributes('title')).toBe('Not available from CivitAI')
+    expect(globe.attributes('aria-label')).toBe('Not available from Civitai')
+    expect(globe.attributes('title')).toBe('Not available from Civitai')
 
     await globe.trigger('click')
     expect(wrapper.emitted('open-source')).toBeUndefined()
     expect(wrapper.emitted('activate')).toBeUndefined()
   })
 
-  it('emits open-source when a CivitAI, Hugging Face or other source target exists', async () => {
+  it('emits open-source when a Civitai, Hugging Face or other source target exists', async () => {
     const civitai = mountCard()
     await civitai.wrapper.get('[data-testid="card-open-source"]').trigger('click')
     expect(civitai.wrapper.emitted('open-source')).toEqual([[civitai.model]])
     expect(civitai.wrapper.emitted('activate')).toBeUndefined()
-    expect(civitai.wrapper.get('[data-testid="card-open-source"]').attributes('title')).toBe('View on CivitAI')
+    expect(civitai.wrapper.get('[data-testid="card-open-source"]').attributes('title')).toBe('View on Civitai')
 
     const hf = mountCard({ civitai: null, hf_url: 'https://huggingface.co/example/model' })
     expect(hf.wrapper.get('[data-testid="card-open-source"]').attributes('title')).toBe('View on Hugging Face')
@@ -643,12 +638,28 @@ describe('ModelCard — preview media, fallback and video', () => {
     const { wrapper } = mountCard({ preview_url: '/loras_static/videos/demo.mp4' })
     const video = wrapper.get('[data-testid="card-video"]')
     expect(wrapper.find('[data-testid="card-image"]').exists()).toBe(false)
-    expect(video.attributes('src')).toBe('/loras_static/videos/demo.mp4')
+    expect(video.attributes('src')).toBe('/loras_static/videos/demo.mp4#t=0.001')
     expect(video.attributes('loop')).toBeDefined()
     expect(video.attributes('playsinline')).toBeDefined()
     const el = video.element as HTMLVideoElement
     expect(el.muted || video.attributes('muted') !== undefined).toBe(true)
     expect(el.autoplay || video.attributes('autoplay') !== undefined).toBe(false)
+  })
+
+  it('requests a first frame while paused so Safari paints the thumbnail', () => {
+    const { wrapper } = mountCard({ preview_url: '/loras_static/videos/demo.mp4?t=42' })
+    const video = wrapper.get('[data-testid="card-video"]')
+    expect(video.attributes('src')).toBe('/loras_static/videos/demo.mp4?t=42#t=0.001')
+    expect(video.attributes('preload')).toBe('metadata')
+  })
+
+  it('returns hover-played previews to the painted first frame on leave', async () => {
+    const { wrapper } = mountCard({ preview_url: '/loras_static/videos/demo.mp4' })
+    const video = wrapper.get('[data-testid="card-video"]').element as HTMLVideoElement
+    video.currentTime = 4
+    vi.spyOn(video, 'pause').mockImplementation(() => {})
+    await wrapper.trigger('mouseleave')
+    expect(video.currentTime).toBe(0.001)
   })
 
   it('autoplays video previews only when the setting is enabled', () => {
@@ -695,18 +706,18 @@ describe('ModelCard — mouse vs keyboard focus retention', () => {
     const { wrapper } = mountCard()
     // Mount attached so blur() updates document.activeElement like a browser.
     document.body.appendChild(wrapper.element)
-    const cardEl = wrapper.get('[data-testid="model-card"]').element as HTMLElement
-    cardEl.focus()
-    expect(document.activeElement).toBe(cardEl)
+    const openEl = wrapper.get('[data-testid="card-open"]').element as HTMLButtonElement
+    openEl.focus()
+    expect(document.activeElement).toBe(openEl)
 
-    await wrapper.get('[data-testid="model-card"]').trigger('click', { detail: 1 })
-    expect(document.activeElement).not.toBe(cardEl)
+    await wrapper.get('[data-testid="card-open"]').trigger('click', { detail: 1 })
+    expect(document.activeElement).not.toBe(openEl)
     expect(wrapper.emitted('activate')).toHaveLength(1)
 
     // Keyboard activation (detail 0) keeps card focus for continued navigation.
-    cardEl.focus()
-    await wrapper.get('[data-testid="model-card"]').trigger('click', { detail: 0 })
-    expect(document.activeElement).toBe(cardEl)
+    openEl.focus()
+    await wrapper.get('[data-testid="card-open"]').trigger('click', { detail: 0 })
+    expect(document.activeElement).toBe(openEl)
     wrapper.unmount()
   })
 

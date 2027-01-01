@@ -25,7 +25,7 @@ export function examplePlatformLabel(example: Pick<ModelDetailExample, 'source' 
   if (example.source === 'custom' || example.platform === 'custom') return 'CUSTOM'
   switch (normalizePlatformKey(example.platform)) {
     case 'civitai':
-      return 'CivitAI'
+      return 'Civitai'
     case 'huggingface':
       return 'Hugging Face'
     case 'modelscope':
@@ -43,7 +43,7 @@ export function examplePlatformLabel(example: Pick<ModelDetailExample, 'source' 
   }
 }
 
-/** Normalized generation metadata for an example image (CivitAI or embedded PNG info). */
+/** Normalized generation metadata for an example image (Civitai or embedded PNG info). */
 export interface ExampleGenerationMeta {
   prompt: string
   negativePrompt: string
@@ -71,17 +71,19 @@ export interface ModelDetailExample {
   civitaiIndex: number | null
   /** Custom example short id (`civitai.customImages[].id`). */
   customId: string | null
-  /** Original CivitAI/custom image id from `civitai.images` or `customImages`. */
+  /** Original Civitai/custom image id from `civitai.images` or `customImages`. */
   imageId?: string | number | null
   /** Displayable media: the local file wins over the remote URL. */
   url: string
-  /** Remote original URL when known (CivitAI). */
+  /** Remote original URL when known (Civitai). */
   remoteUrl: string
   /** Local server URL (`/example_images_static/...`) when the file exists on disk. */
   localUrl: string
   /** Local file name (`image_0.jpeg` / `custom_<id>.png`). */
   localFileName: string
-  /** 450px CivitAI derivative for grid tiles; local paths stay local. */
+  /** True when the entry is a locally retained historical image missing from remote `images`. */
+  archivedFromCivitai?: boolean
+  /** 450px Civitai derivative for grid tiles; local paths stay local. */
   thumbUrl: string
   /** 240px derivative for filmstrip tiles; local paths stay local. */
   showcaseThumbUrl: string
@@ -142,6 +144,7 @@ export interface ModelDetailData {
   fileSize: number
   sha256: string
   hashStatus: string
+  legacyFormat: boolean
   tags: string[]
   triggerWords: string[]
   usageTips: Record<string, unknown>
@@ -201,7 +204,7 @@ function textValue(value: unknown): string {
   return ''
 }
 
-/** CivitAI / legacy `model_type` / `sub_type` spellings -> canonical subtype keys. */
+/** Civitai / legacy `model_type` / `sub_type` spellings -> canonical subtype keys. */
 const MODEL_TYPE_COMPACT_ALIASES: Record<string, string> = {
   lora: 'lora',
   locon: 'locon',
@@ -242,7 +245,7 @@ function formatDimensions(width?: number, height?: number): string {
   return width && height ? `${width}×${height}` : ''
 }
 
-/** Parse CivitAI `meta` or embedded PNG-info metadata into display strings. */
+/** Parse Civitai `meta` or embedded PNG-info metadata into display strings. */
 export function parseExampleMetadata(image: CivitaiImage | null | undefined): ExampleGenerationMeta | null {
   const raw = image?.meta
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
@@ -305,6 +308,19 @@ function localFileForCustom(files: ExampleImageFile[] | undefined, id: string): 
   return files.find((file) => file.name.startsWith(`custom_${id}`)) ?? null
 }
 
+function localFileForRegular(
+  files: ExampleImageFile[] | undefined,
+  image: CivitaiImage,
+  index: number,
+): ExampleImageFile | null {
+  if (!Array.isArray(files)) return null
+  if (typeof image.localFile === 'string' && image.localFile) {
+    return files.find((file) => file.name === image.localFile) ?? null
+  }
+  if (image.archivedFromCivitai) return null
+  return localFileByName(files, new RegExp(`^image_${index}\\.`))
+}
+
 function isVideoMedia(image: CivitaiImage, local: ExampleImageFile | null, displayUrl: string): boolean {
   if (local?.is_video) return true
   if (String(image.type || '').toLowerCase() === 'video') return true
@@ -357,6 +373,7 @@ function makeExample(
     remoteUrl,
     localUrl,
     localFileName: local?.name || '',
+    archivedFromCivitai: image.archivedFromCivitai === true,
     thumbUrl: baseThumb || url,
     showcaseThumbUrl: showcaseThumb || url,
     isVideo,
@@ -370,9 +387,9 @@ function makeExample(
 }
 
 /**
- * Merge regular CivitAI images and custom imports into one ordered list.
+ * Merge regular Civitai images and custom imports into one ordered list.
  * Local files under `example_images_path` win over remote URLs:
- * `image_<index>.<ext>` pairs with `civitai.images[index]`, and
+ * explicit `localFile` (or legacy `image_<index>.<ext>`) pairs with `images`, and
  * `custom_<id>.<ext>` pairs with `civitai.customImages[].id`.
  */
 export function extractExamples(
@@ -386,7 +403,7 @@ export function extractExamples(
   const regular = Array.isArray(civitai.images) ? civitai.images : []
   regular.forEach((image, index) => {
     if (!image || typeof image !== 'object') return
-    const local = localFileByName(files, new RegExp(`^image_${index}\\.`))
+    const local = localFileForRegular(files, image, index)
     const example = makeExample(image, 'civitai', index, local, sourcePlatform)
     if (example) out.push(example)
   })
@@ -541,6 +558,7 @@ export function normalizeModelDetail(
     fileSize: Number(detail.size ?? list.file_size ?? 0) || 0,
     sha256: String(detail.sha256 || list.sha256 || ''),
     hashStatus: String(detail.hash_status ?? list.hash_status ?? ''),
+    legacyFormat: Boolean(detail.legacy_format ?? list.legacy_format),
     tags: uniqueStrings(detail.tags ?? list.tags),
     triggerWords: uniqueStrings(triggerWordSource),
     usageTips: parseUsageTips(detail.usage_tips ?? list.usage_tips),

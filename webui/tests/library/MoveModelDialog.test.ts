@@ -4,15 +4,7 @@ import { nextTick } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import MoveModelDialog from '@/features/library/components/MoveModelDialog.vue'
 import type { FolderNode } from '@/api/types'
-import { resolveFolderOnDisk } from '@/api/lora'
 import { setI18nMessagesForTests } from '@/i18n'
-
-vi.mock('@/api/lora', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/api/lora')>()),
-  resolveFolderOnDisk: vi.fn(),
-}))
-
-const resolveFolderMock = vi.mocked(resolveFolderOnDisk)
 
 const TREE: FolderNode[] = [
   {
@@ -68,7 +60,6 @@ function nodeButton(path: string): HTMLButtonElement {
 
 beforeEach(() => {
   setI18nMessagesForTests('en', {}, enCatalog as Record<string, unknown>)
-  resolveFolderMock.mockReset().mockImplementation(async () => ({ success: true, candidates: [] }))
 })
 
 afterEach(() => {
@@ -99,7 +90,10 @@ describe('MoveModelDialog', () => {
     mountDialog()
     await settle()
 
-    // Top-level folder expanded by default -> nested node is visible.
+    // Folders start collapsed; expand the parent to reach a nested node.
+    expect(qAll('move-tree-node').some((el) => el.dataset.path === 'anime/style')).toBe(false)
+    qAll('move-tree-expand').find((el) => el.dataset.path === 'anime')?.click()
+    await settle()
     const nested = nodeButton('anime/style')
     expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras')
 
@@ -123,7 +117,8 @@ describe('MoveModelDialog', () => {
   it('useDefaultPath switch disables tree/new-folder, keeps root select enabled, and targets the root', async () => {
     const wrapper = mountDialog()
     await settle()
-    expect(document.body.textContent).toContain('Move into the folder template under the selected root')
+    expect(document.body.textContent).toContain('Use default path')
+    expect(document.body.textContent).not.toContain('Move into the folder template under the selected root')
     expect(document.body.textContent).not.toContain('Ignore subfolder and move to model root')
     nodeButton('realistic').click()
     await settle()
@@ -150,21 +145,128 @@ describe('MoveModelDialog', () => {
     ])
   })
 
-  it('resolves a unified tree folder on another root, ignores symlinks, and updates the Root select', async () => {
-    resolveFolderMock.mockResolvedValueOnce({
-      success: true,
-      candidates: [
-        { folder_path: '/data/loras/realistic', root: '/data/loras', is_symlink: true },
-        { folder_path: '/data/extra-loras/realistic', root: '/data/extra-loras', is_symlink: false },
-      ],
-    })
+  it('keeps the user expansion state across tree refreshes', async () => {
     const wrapper = mountDialog()
+    await settle()
+    const visible = (path: string) => qAll('move-tree-node').some((el) => el.dataset.path === path)
+    expect(visible('anime/style')).toBe(false)
+
+    qAll('move-tree-expand').find((el) => el.dataset.path === 'anime')?.click()
+    await settle()
+    expect(visible('anime/style')).toBe(true)
+
+    await wrapper.setProps({ tree: TREE.map((node) => ({ ...node })) })
+    await settle()
+    expect(visible('anime/style')).toBe(true)
+
+    qAll('move-tree-expand').find((el) => el.dataset.path === 'anime')?.click()
+    await settle()
+    expect(visible('anime/style')).toBe(false)
+
+    await wrapper.setProps({ tree: TREE.map((node) => ({ ...node })) })
+    await settle()
+    expect(visible('anime/style')).toBe(false)
+  })
+
+  it('reveals a newly created folder after the refreshed tree arrives', async () => {
+    const scrollSpy = vi.fn()
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView
+    HTMLElement.prototype.scrollIntoView = scrollSpy
+    try {
+      const wrapper = mountDialog()
+      await settle()
+      qAll('move-tree-expand').find((el) => el.dataset.path === 'anime')?.click()
+      await settle()
+      nodeButton('anime/style').click()
+      await settle()
+
+      ;(q('move-new-folder-toggle') as HTMLButtonElement).click()
+      await settle()
+      const input = q<HTMLInputElement>('move-new-folder-input')
+      input.value = 'watercolor'
+      input.dispatchEvent(new Event('input', { bubbles: true }))
+      await settle()
+      ;(q('move-new-folder-create') as HTMLButtonElement).click()
+      await settle()
+      expect(wrapper.emitted('create-folder')).toEqual([['/data/loras/anime/style/watercolor']])
+
+      await wrapper.setProps({ createBusy: true })
+      await settle()
+      const refreshed: FolderNode[] = TREE.map((node) =>
+        node.path === 'anime'
+          ? {
+              ...node,
+              children: node.children?.map((child) =>
+                child.path === 'anime/style'
+                  ? {
+                      ...child,
+                      children: [
+                        ...(child.children || []),
+                        { name: 'watercolor', path: 'anime/style/watercolor', count: 0, children: [] },
+                      ],
+                    }
+                  : child,
+              ),
+            }
+          : node,
+      )
+      await wrapper.setProps({ tree: refreshed, createBusy: false })
+      await settle()
+      await settle()
+
+      const created = nodeButton('anime/style/watercolor')
+      expect(created.getAttribute('aria-pressed')).toBe('true')
+      expect(scrollSpy).toHaveBeenCalled()
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView
+    }
+  })
+
+  it('remembers the Use Default Path choice across opens and shares the classic key', async () => {
+    const wrapper = mountDialog({ open: false })
+    await settle()
+    await wrapper.setProps({ open: true })
+    await settle()
+    expect(q('move-use-default').getAttribute('aria-checked')).toBe('false')
+
+    ;(q('move-use-default') as HTMLButtonElement).click()
+    await settle()
+    expect(q('move-use-default').getAttribute('aria-checked')).toBe('true')
+    expect(localStorage.getItem('lora_manager_use_default_path_loras')).toBe('true')
+
+    await wrapper.setProps({ open: false })
+    await wrapper.setProps({ open: true })
+    await settle()
+    expect(q('move-use-default').getAttribute('aria-checked')).toBe('true')
+    expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras')
+  })
+
+  it('applies a saved Use Default Path preference from the classic UI key', async () => {
+    localStorage.setItem('lora_manager_use_default_path_loras', 'true')
+    const wrapper = mountDialog({ open: false })
+    await settle()
+    await wrapper.setProps({ open: true })
+    await settle()
+    expect(q('move-use-default').getAttribute('aria-checked')).toBe('true')
+    expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras')
+    expect(qAll('move-tree-node').every((el) => (el as HTMLButtonElement).disabled)).toBe(true)
+  })
+
+  it('lets a saved off preference override the one-shot initial default', async () => {
+    localStorage.setItem('lora_manager_use_default_path_loras', 'false')
+    const wrapper = mountDialog({ useDefaultPathInitial: true })
+    await settle()
+    expect(q('move-use-default').getAttribute('aria-checked')).toBe('false')
+    expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras')
+  })
+
+  it('keeps the selected root when choosing a folder from the unified tree', async () => {
+    const wrapper = mountDialog({ defaultRoot: '/data/extra-loras' })
     await settle()
 
     nodeButton('realistic').click()
     await settle()
 
-    expect(resolveFolderMock).toHaveBeenCalledWith('realistic')
     expect(q<HTMLSelectElement>('move-root-select').value).toBe('/data/extra-loras')
     expect(q('move-target-preview').textContent?.trim()).toBe('/data/extra-loras/realistic')
     expect(q<HTMLButtonElement>('move-submit').disabled).toBe(false)
@@ -176,88 +278,28 @@ describe('MoveModelDialog', () => {
     ])
   })
 
-  it('prefers the candidate under the current root when several non-symlink candidates exist', async () => {
-    resolveFolderMock.mockResolvedValueOnce({
-      success: true,
-      candidates: [
-        { folder_path: '/data/extra-loras/anime', root: '/data/extra-loras', is_symlink: false },
-        { folder_path: '/data/loras/anime', root: '/data/loras', is_symlink: false },
-      ],
-    })
-    mountDialog()
-    await settle()
-
-    nodeButton('anime').click()
-    await settle()
-
-    expect(q<HTMLSelectElement>('move-root-select').value).toBe('/data/loras')
-    expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras/anime')
-  })
-
-  it('re-resolves on manual root change so the user-picked root wins when the folder exists there', async () => {
-    resolveFolderMock
-      .mockResolvedValueOnce({
-        success: true,
-        candidates: [{ folder_path: '/data/extra-loras/realistic', root: '/data/extra-loras' }],
-      })
-      .mockResolvedValueOnce({
-        success: true,
-        candidates: [
-          { folder_path: '/data/extra-loras/realistic', root: '/data/extra-loras' },
-          { folder_path: '/data/loras/realistic', root: '/data/loras' },
-        ],
-      })
+  it('retargets the selected relative folder when the user changes roots', async () => {
     mountDialog()
     await settle()
 
     nodeButton('realistic').click()
     await settle()
-    expect(q<HTMLSelectElement>('move-root-select').value).toBe('/data/extra-loras')
-    expect(q('move-target-preview').textContent?.trim()).toBe('/data/extra-loras/realistic')
+    expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras/realistic')
 
     const rootSelect = q<HTMLSelectElement>('move-root-select')
-    rootSelect.value = '/data/loras'
+    rootSelect.value = '/data/extra-loras'
     rootSelect.dispatchEvent(new Event('change', { bubbles: true }))
     await settle()
 
-    expect(resolveFolderMock).toHaveBeenCalledTimes(2)
-    expect(q<HTMLSelectElement>('move-root-select').value).toBe('/data/loras')
-    expect(q('move-target-preview').textContent?.trim()).toBe('/data/loras/realistic')
-  })
-
-  it('blocks Move while resolution is pending and ignores stale out-of-order responses', async () => {
-    let resolveFirst!: (value: { success: boolean; candidates: Array<{ folder_path: string; root: string }> }) => void
-    let resolveSecond!: (value: { success: boolean; candidates: Array<{ folder_path: string; root: string }> }) => void
-    resolveFolderMock
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
-
-    const wrapper = mountDialog()
-    await settle()
-    nodeButton('anime').click()
-    await nextTick()
-    expect(q<HTMLButtonElement>('move-submit').disabled).toBe(true)
-    q('move-submit').click()
-    expect(wrapper.emitted('move')).toBeUndefined()
-
-    nodeButton('realistic').click()
-    await nextTick()
-    resolveSecond({ success: true, candidates: [{ folder_path: '/data/extra-loras/realistic', root: '/data/extra-loras' }] })
-    await settle()
-    resolveFirst({ success: true, candidates: [{ folder_path: '/data/loras/anime', root: '/data/loras' }] })
-    await settle()
-
+    expect(q<HTMLSelectElement>('move-root-select').value).toBe('/data/extra-loras')
     expect(q('move-target-preview').textContent?.trim()).toBe('/data/extra-loras/realistic')
-    q('move-submit').click()
-    await settle()
-    expect(wrapper.emitted('move')).toEqual([
-      [{ targetPath: '/data/extra-loras/realistic', useDefaultPaths: false }],
-    ])
   })
 
   it('wraps destination preview at slash boundaries in a block-level code element', async () => {
     const longRoot = '/data/loras/very/long/directory/path'
     mountDialog({ roots: [longRoot], defaultRoot: longRoot })
+    await settle()
+    qAll('move-tree-expand').find((el) => el.dataset.path === 'anime')?.click()
     await settle()
     nodeButton('anime/style').click()
     await settle()
@@ -278,6 +320,8 @@ describe('MoveModelDialog', () => {
 
   it('validates new folder names and emits absolute paths without closing', async () => {
     const wrapper = mountDialog()
+    await settle()
+    qAll('move-tree-expand').find((el) => el.dataset.path === 'anime')?.click()
     await settle()
     nodeButton('anime/style').click()
     await settle()

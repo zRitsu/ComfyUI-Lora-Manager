@@ -12,6 +12,7 @@ from typing import Any, AsyncIterator, Dict, List, Optional
 import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
+from yarl import URL
 
 from py.routes import webui_next
 from py.routes.webui_next import (
@@ -439,24 +440,95 @@ async def test_invalid_cookie_falls_back_to_default(tmp_path: Path) -> None:
     assert "legacy-loras" in body
 
 
-async def test_query_ui_params_are_ignored(tmp_path: Path) -> None:
+async def test_query_ui_next_sets_cookie_and_redirects_to_clean_url(tmp_path: Path) -> None:
     static_root = tmp_path / "static"
     _prepare_sample_build(static_root)
 
     async with _preview_client(static_root) as client:
-        opt_in = await client.get("/loras", params={"ui": "next"})
-        opt_in_body = await opt_in.text()
-        opt_out = await client.get(
-            "/loras", params={"ui": "legacy", "clear_preview": "1"}, headers=_pref_cookie("next")
+        response = await client.get(
+            "/loras",
+            params=[
+                ("folder", "pack name"),
+                ("ui", "next"),
+                ("tag_include", "a"),
+                ("tag_include", "b"),
+            ],
+            allow_redirects=False,
         )
-        opt_out_body = await opt_out.text()
+        location = response.headers["Location"]
+        landed = await client.get(location, allow_redirects=False)
+        landed_body = await landed.text()
 
-    assert "legacy-loras" in opt_in_body
-    assert '<div id="app">' not in opt_in_body
-    assert UI_MODE_COOKIE_NAME not in opt_in.cookies
-    assert '<div id="app">' in opt_out_body
-    assert "legacy-loras" not in opt_out_body
-    assert UI_MODE_COOKIE_NAME not in opt_out.cookies
+    assert response.status == 302
+    assert response.headers["Cache-Control"] == "no-store"
+    clean_url = URL(location)
+    assert clean_url.path == "/loras"
+    assert "ui" not in clean_url.query
+    assert clean_url.query["folder"] == "pack name"
+    assert clean_url.query.getall("tag_include") == ["a", "b"]
+
+    morsel = response.cookies[UI_MODE_COOKIE_NAME]
+    assert morsel.value == "next"
+    assert morsel["path"] == "/"
+    assert int(morsel["max-age"]) == webui_next.UI_MODE_COOKIE_MAX_AGE
+    assert morsel["samesite"].lower() == "lax"
+    assert not morsel["httponly"]
+
+    assert landed.status == 200
+    assert '<div id="app">' in landed_body
+
+
+async def test_query_ui_legacy_persists_and_lands_on_classic_recipes(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _preview_client(static_root) as client:
+        opt_in = await client.get("/loras?ui=next")
+        assert '<div id="app">' in await opt_in.text()
+
+        switch = await client.get("/recipes?ui=legacy&folder=pack", allow_redirects=False)
+        first_location = switch.headers["Location"]
+        second = await client.get(first_location, allow_redirects=False)
+        landed = await client.get(second.headers["Location"])
+        landed_body = await landed.text()
+
+    assert switch.status == 302
+    assert switch.cookies[UI_MODE_COOKIE_NAME].value == "legacy"
+    assert first_location == "/recipes?folder=pack"
+    assert second.status == 302
+    assert second.headers["Location"] == "/loras/recipes?folder=pack"
+    assert landed.status == 200
+    assert "legacy-recipes" in landed_body
+
+
+async def test_invalid_or_non_get_ui_params_are_ignored(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _preview_client(static_root) as client:
+        invalid = await client.get(
+            "/loras?ui=bogus", headers=_pref_cookie("next"), allow_redirects=False
+        )
+        invalid_body = await invalid.text()
+        post = await client.post(
+            "/loras?ui=next", allow_redirects=False
+        )
+        post_body = await post.text()
+        api = await client.get(
+            "/api/lm/loras/list?ui=legacy", headers=_pref_cookie("next")
+        )
+        api_body = await api.json()
+
+    assert invalid.status == 200
+    assert '<div id="app">' in invalid_body
+    assert UI_MODE_COOKIE_NAME not in invalid.cookies
+
+    assert post.status == 200
+    assert post_body == "legacy-post"
+    assert UI_MODE_COOKIE_NAME not in post.cookies
+
+    assert api.status == 200
+    assert api_body == {"legacy": True}
 
 
 async def test_resolve_ui_mode_only_honors_valid_cookie(tmp_path: Path) -> None:
@@ -775,3 +847,112 @@ async def test_lora_manager_add_routes_registers_middleware_once(
         assert list(app.middlewares).count(webui_next_preview) == 1
     finally:
         asyncio_logger.filters[:] = original_filters
+
+# ---------------------------------------------------------------------------
+# Standalone unmatched-navigation fallback
+# ---------------------------------------------------------------------------
+
+
+def _build_fallback_app(static_root: Path) -> web.Application:
+    from py.middleware.error_middleware import api_json_error
+
+    renderer = WebuiNextShellRenderer(static_root=static_root)
+    app = web.Application(middlewares=[api_json_error, create_webui_next_middleware(renderer)])
+    app.router.add_get("/loras", _legacy_loras)
+    app.router.add_get("/api/lm/loras/list", _legacy_api)
+    if static_root.is_dir():
+        app.router.add_static("/loras_static", static_root)
+    webui_next.register_spa_fallback(app)
+    return app
+
+
+@asynccontextmanager
+async def _fallback_client(static_root: Path) -> AsyncIterator[TestClient[Any, Any]]:
+    client = TestClient(TestServer(_build_fallback_app(static_root)))
+    await client.start_server()
+    try:
+        yield client
+    finally:
+        await client.close()
+
+
+async def test_unknown_navigation_serves_spa_shell_in_next_mode(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _fallback_client(static_root) as client:
+        response = await client.get(
+            "/some/unknown/path",
+            headers={**_pref_cookie("next"), "Accept": "text/html"},
+        )
+        body = await response.text()
+
+    assert response.status == 200
+    assert response.headers["Content-Type"].startswith("text/html")
+    assert response.headers["Cache-Control"] == "no-store"
+    assert '<div id="app">' in body
+    assert "Page not found" not in body
+
+
+async def test_unknown_navigation_serves_branded_404_in_legacy_mode(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _fallback_client(static_root) as client:
+        response = await client.get(
+            "/some/unknown/path",
+            headers={**_pref_cookie("legacy"), "Accept": "text/html"},
+        )
+        body = await response.text()
+
+    assert response.status == 404
+    assert response.headers["Content-Type"].startswith("text/html")
+    assert "Page not found" in body
+    assert 'href="../../loras"' in body
+    assert "Open LoRA Manager" in body
+
+
+async def test_unknown_non_html_requests_stay_plain_404(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _fallback_client(static_root) as client:
+        response = await client.get(
+            "/some/unknown/path",
+            headers={**_pref_cookie("next"), "Accept": "application/json"},
+        )
+        body = await response.text()
+
+    assert response.status == 404
+    assert not response.headers["Content-Type"].startswith("text/html")
+    assert '<div id="app">' not in body
+
+
+async def test_unknown_api_route_returns_json_404(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _fallback_client(static_root) as client:
+        response = await client.get(
+            "/api/lm/does-not-exist",
+            headers={**_pref_cookie("next"), "Accept": "text/html"},
+        )
+        payload = await response.json()
+
+    assert response.status == 404
+    assert payload["success"] is False
+    assert "404" in payload["error"]
+
+
+async def test_real_routes_still_win_over_spa_fallback(tmp_path: Path) -> None:
+    static_root = tmp_path / "static"
+    _prepare_sample_build(static_root)
+
+    async with _fallback_client(static_root) as client:
+        legacy = await client.get("/loras", headers=_pref_cookie("legacy"))
+        legacy_body = await legacy.text()
+        api = await client.get("/api/lm/loras/list", headers=_pref_cookie("next"))
+        api_payload = await api.json()
+
+    assert "legacy-loras" in legacy_body
+    assert api_payload == {"legacy": True}

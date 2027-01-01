@@ -57,8 +57,13 @@ from ...services.errors import ResourceNotFoundError
 from ...services.llm_service import (
     PROVIDER_PRESETS,
     fetch_ollama_models,
+    fetch_profile_model_list,
     get_all_provider_models,
+    get_profile_for_provider,
     get_provider_model_ids,
+    is_profile_provider,
+    normalize_llm_provider_profiles,
+    profile_id_from_provider,
 )
 from ...services.cache_health_monitor import CacheHealthMonitor, CacheHealthStatus
 from ...services.trigger_gloss_service import (
@@ -92,6 +97,7 @@ from ...utils.example_images_paths import (
 )
 from ...utils.lora_metadata import extract_trained_words
 from ...utils.session_logging import get_standalone_session_log_snapshot
+from ...utils.settings_paths import resolve_backup_dir, validate_backup_path
 from ...utils.sidecar_paths import (
     describe_sidecar_root,
     get_configured_sidecar_root,
@@ -2151,10 +2157,34 @@ class SettingsHandler:
                         return web.json_response(
                             {"success": False, "error": validation_error}
                         )
+                if key == "backup_path":
+                    try:
+                        data[key] = validate_backup_path(value)
+                    except ValueError as exc:
+                        return web.json_response(
+                            {"success": False, "error": str(exc)}
+                        )
                 if key == "update_channel" and value not in ("release", "nightly"):
                     return web.json_response(
                         {"success": False, "error": "update_channel must be 'release' or 'nightly'"}
                     )
+                if key == "llm_provider_profiles":
+                    if not isinstance(value, list):
+                        return web.json_response(
+                            {
+                                "success": False,
+                                "error": "llm_provider_profiles must be a list",
+                            }
+                        )
+                    cleaned_profiles = normalize_llm_provider_profiles(value)
+                    if len(cleaned_profiles) != len(value):
+                        return web.json_response(
+                            {
+                                "success": False,
+                                "error": "Each AI provider preset needs a name and a valid http(s) base URL",
+                            }
+                        )
+                    data[key] = cleaned_profiles
                 structured_error: str | None = None
                 if key == "download_filename_templates":
                     structured_error = validate_filename_templates(value)
@@ -2174,6 +2204,19 @@ class SettingsHandler:
                     return web.json_response(
                         {"success": False, "error": structured_error}
                     )
+
+            if "llm_provider_profiles" in data:
+                # Removing the profile in use falls back to the generic
+                # Custom provider instead of leaving a dangling provider id.
+                valid_profile_ids = {p["id"] for p in data["llm_provider_profiles"]}
+                current_provider = data.get(
+                    "llm_provider", self._settings.get("llm_provider", "")
+                )
+                if (
+                    is_profile_provider(current_provider)
+                    and profile_id_from_provider(current_provider) not in valid_profile_ids
+                ):
+                    data["llm_provider"] = "custom"
 
             for key, value in data.items():
                 if value == self._settings.get(key):
@@ -2211,12 +2254,15 @@ class SettingsHandler:
         """Return the model list for a provider.
 
         For ``ollama`` the list is fetched live from the local Ollama API
-        (only models actually pulled locally are shown).  TrustedRouter's
-        list is fetched from its public API.  For all other providers the
-        opencode model catalog is used.
+        (only models actually pulled locally are shown).  For a user-defined
+        profile (``profile:<id>``) the profile's optional model-list URL is
+        fetched, sending the saved API key only when the profile opts in.
+        Built-in providers use the opencode model catalog.
 
         Query parameters:
-            provider (required): Internal provider id (``openai``, ``ollama``, etc.).
+            provider (required): Internal provider id (``openai``, ``ollama``,
+                ``profile:<id>``, etc.).
+            api_base (optional): Used for ``ollama`` only.
 
         Returns:
             ``{"success": true, "models": ["gpt-4o", ...]}``.
@@ -2234,6 +2280,13 @@ class SettingsHandler:
                 if not api_base:
                     api_base = "http://localhost:11434/v1"
                 models = await fetch_ollama_models(api_base)
+            elif is_profile_provider(provider_id):
+                profile = get_profile_for_provider(self._settings, provider_id)
+                model_list_url = profile.get("model_list_url", "") if profile else ""
+                api_key = ""
+                if profile and profile.get("model_list_auth"):
+                    api_key = self._settings.get("llm_api_key") or ""
+                models = await fetch_profile_model_list(model_list_url, api_key=api_key)
             else:
                 models = await get_provider_model_ids(provider_id)
             return web.json_response({"success": True, "models": models})
@@ -2285,7 +2338,7 @@ class SettingsHandler:
         return is_valid_example_images_root(folder_path)
 
     async def get_provider_models(self, request: web.Request) -> web.Response:
-        """Return the model catalog for all preset providers.
+        """Return the model catalog for all built-in preset providers.
 
         This endpoint is called asynchronously by the settings UI so that
         page rendering never blocks on the remote model catalog fetch.
@@ -4355,13 +4408,8 @@ class FileSystemHandler:
 
     async def open_backup_location(self, request: web.Request) -> web.Response:
         try:
-            settings_file = getattr(self._settings, "settings_file", None)
-            if not settings_file:
-                return web.json_response(
-                    {"success": False, "error": "Settings file not found"}, status=404
-                )
-
-            backup_dir = os.path.join(os.path.dirname(os.path.abspath(settings_file)), "backups")
+            backup_dir = resolve_backup_dir(self._settings)
+            os.makedirs(backup_dir, exist_ok=True)
             return await self._open_path(backup_dir)
         except Exception as exc:  # pragma: no cover - defensive logging
             logger.error("Failed to open backup location: %s", exc, exc_info=True)

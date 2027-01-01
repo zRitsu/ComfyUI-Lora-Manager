@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useQuery, useQueryClient } from '@tanstack/vue-query'
 import {
+  ArrowLeft,
   BookOpen,
   Check,
   ChevronDown,
@@ -50,8 +51,10 @@ import {
 } from 'reka-ui'
 import BackToTopButton from '@/components/BackToTopButton.vue'
 import ModelPreviewFallback from '@/components/ModelPreviewFallback.vue'
+import { http as defaultHttp } from '@/api/http'
 import {
   calculateModelHash,
+  convertLegacyModel,
   deleteExampleImage,
   fetchExampleImageFiles,
   fetchPriorityTags,
@@ -127,7 +130,12 @@ import {
 } from './exampleRecipe'
 import { copyText } from '@/lib/clipboard'
 import { formatCount, formatDate, formatFileSize, formatIsoDate } from '@/lib/format'
-import { FALLBACK_PREVIEW_PATH, civitaiThumbnailUrl, isVideoPreviewUrl } from '@/lib/media'
+import {
+  FALLBACK_PREVIEW_PATH,
+  civitaiThumbnailUrl,
+  isVideoPreviewUrl,
+  videoFirstFrameUrl,
+} from '@/lib/media'
 import { getSubtypeBadge } from '@/lib/model'
 import { blurAmount, nsfwBadgeLabel, shouldBlurPreview } from '@/lib/nsfw'
 import { buildLoraSyntax } from '@/lib/syntax'
@@ -266,7 +274,7 @@ const modelHash = computed(() =>
 
 // Local example files live under `example_images_path` and are keyed by the
 // model hash; they pair `image_<index>.<ext>` / `custom_<id>.<ext>` entries
-// with CivitAI images and custom imports.
+// with Civitai images and custom imports.
 const exampleFilesQuery = useQuery({
   queryKey: computed(() => ['lora', 'example-files', modelHash.value] as const),
   queryFn: ({ signal }) => fetchExampleImageFiles(modelHash.value, undefined, signal),
@@ -318,14 +326,37 @@ const loadErrorDetail = computed(() => {
   return ''
 })
 
+const loadErrorIsMissingModel = computed(() => {
+  const error = detailsQuery.error.value as { status?: number; message?: string } | null | undefined
+  if (!error) return false
+  if (error.status === 404) return true
+  return /not found in the local library/i.test(String(error.message || ''))
+})
+
+const loadErrorTitle = computed(() =>
+  loadErrorIsMissingModel.value
+    ? t('webui.detail.modelNotFoundTitle', {})
+    : t('webui.detail.loadErrorTitle', {}),
+)
+
+const loadErrorBody = computed(() =>
+  loadErrorIsMissingModel.value
+    ? t('webui.detail.modelNotFoundBody', {})
+    : t('webui.detail.loadErrorBody', {}),
+)
+
 const targetFilePath = computed(() => props.filePath || detail.value?.filePath || '')
+
+function backToLibrary(): void {
+  emit('close')
+}
 
 function retryDetails(): void {
   void detailsQuery.refetch()
 }
 
 /* ---------------------------------------------------------------------------
- * Tabs and lazy CivitAI versions
+ * Tabs and lazy Civitai versions
  * ------------------------------------------------------------------------- */
 
 const activeTab = ref<DetailTab>('overview')
@@ -772,6 +803,7 @@ const selectedKey = ref<string>('preview')
 const previewSourceOverrideKey = ref<string | null | undefined>(undefined)
 const exampleFilter = ref<ExampleFilter>('all')
 const stageMediaFailed = ref(false)
+const stagePlaceholderFailed = ref(false)
 const previewBusyKey = ref('')
 const ratingBusyKey = ref('')
 const previewRatingBusy = ref(false)
@@ -1027,6 +1059,10 @@ const stageVideoSrc = computed(() => {
   if (activeExample.value) return runtime.mediaUrl(activeExample.value.url)
   return previewSrc.value
 })
+const stageVideoPlaybackSrc = computed(() => {
+  if (!stageVideoSrc.value) return ''
+  return autoplayVideo.value ? stageVideoSrc.value : videoFirstFrameUrl(stageVideoSrc.value)
+})
 const stageImageSrc = computed(() => {
   const example = activeExample.value
   if (!example) return heroSrc.value
@@ -1038,8 +1074,28 @@ const stageUsingFallback = computed(() => {
   if (!example) return usingFallback.value
   return stageMediaFailed.value || !example.url
 })
+const stagePlaceholderSrc = computed(() => {
+  const example = activeExample.value
+  if (!example || example.isVideo || stageMediaFailed.value) return ''
+  const fullSrc = stageImageSrc.value
+  const thumbSrc = runtime.mediaUrl(showcaseThumbSrc(example))
+  if (!thumbSrc || thumbSrc === fullSrc) return ''
+  return thumbSrc
+})
+const stagePlaceholderShown = computed(
+  () =>
+    Boolean(stagePlaceholderSrc.value) &&
+    !stagePlaceholderFailed.value &&
+    !stageShowVideo.value &&
+    !stageUsingFallback.value,
+)
 const stageLoading = ref(false)
+const stageMediaReady = ref(false)
+let stageLoadRequestId = 0
 let stageLoadTimeout: ReturnType<typeof setTimeout> | null = null
+const stageFullImageHidden = computed(
+  () => stagePlaceholderShown.value && !stageMediaReady.value,
+)
 
 function clearStageLoadingTimer(): void {
   if (stageLoadTimeout) clearTimeout(stageLoadTimeout)
@@ -1049,6 +1105,34 @@ function clearStageLoadingTimer(): void {
 function onStageMediaLoaded(): void {
   clearStageLoadingTimer()
   stageLoading.value = false
+  stageMediaReady.value = true
+}
+
+function onStageImageLoaded(event: Event): void {
+  const target = event.currentTarget
+  if (!(target instanceof HTMLImageElement)) return
+  if (target.getAttribute('src') !== stageImageSrc.value) return
+  const requestId = stageLoadRequestId
+  const finish = (): void => {
+    if (requestId !== stageLoadRequestId) return
+    onStageMediaLoaded()
+  }
+  if (typeof target.decode !== 'function') {
+    finish()
+    return
+  }
+  try {
+    void target.decode().then(finish, () => {
+      if (requestId !== stageLoadRequestId) return
+      onStageImageError()
+    })
+  } catch {
+    finish()
+  }
+}
+
+function onStagePlaceholderError(): void {
+  stagePlaceholderFailed.value = true
 }
 
 function prefetchNeighborStages(): void {
@@ -1076,6 +1160,9 @@ watch(
   [activeShowcaseKey, stageImageSrc, stageShowVideo, stageVideoSrc, stageUsingFallback],
   () => {
     clearStageLoadingTimer()
+    stageLoadRequestId += 1
+    stageMediaReady.value = false
+    stagePlaceholderFailed.value = false
     const hasTarget =
       !stageUsingFallback.value &&
       (stageShowVideo.value ? Boolean(stageVideoSrc.value) : Boolean(stageImageSrc.value))
@@ -1245,6 +1332,12 @@ function showcaseItemLabel(item: ShowcaseItem): string {
   return item.example ? exampleAltFor(item.example) : ''
 }
 
+function exampleSourceBadgeLabel(example: ModelDetailExample): string {
+  if (example.archivedFromCivitai) return t('webui.detail.archivedBadge', {})
+  if (example.source === 'custom') return t('modals.model.samplingPresets.custom', {})
+  return examplePlatformLabel(example)
+}
+
 function showcaseItemBlurred(item: ShowcaseItem): boolean {
   if (item.kind === 'preview') return heroBlurActive.value
   return isExampleBlurred(item.example)
@@ -1272,6 +1365,7 @@ function revealStage(): void {
 
 function onStageImageError(): void {
   stageLoading.value = false
+  stageMediaReady.value = false
   if (activeExample.value) {
     stageMediaFailed.value = true
     return
@@ -1779,7 +1873,7 @@ function cancelDeleteExample(): void {
 async function confirmDeleteExample(): Promise<void> {
   const target = deleteTarget.value
   if (!target || deleteBusy.value) return
-  if (!target.customId || !modelHash.value) {
+  if (!modelHash.value || (!target.customId && !target.archivedFromCivitai)) {
     deleteError.value = t('webui.detail.deleteNeedsHash', {})
     return
   }
@@ -1788,13 +1882,35 @@ async function confirmDeleteExample(): Promise<void> {
   const capturedFilePath = props.filePath
   const capturedHash = modelHash.value
   try {
-    const result = await deleteExampleImage(capturedHash, target.customId)
+    const result = target.customId
+      ? await deleteExampleImage(capturedHash, target.customId)
+      : await deleteExampleImage(capturedHash, null, defaultHttp, {
+          localFile: target.localFileName,
+          url: target.remoteUrl || undefined,
+        })
     queryClient.setQueryData<LoraDetailsResponse>(modelDetailQueryKey(apiPrefix.value, capturedFilePath), (old) => {
       if (!old?.metadata?.civitai) return old
       const civitai = old.metadata.civitai
-      const sourceCustom = result.custom_images ?? (Array.isArray(civitai.customImages) ? civitai.customImages : [])
-      const customImages = sourceCustom.filter((image) => image.id !== target.customId)
-      return { ...old, metadata: { ...old.metadata, civitai: { ...civitai, customImages } } }
+      const customImages = target.customId
+        ? (result.custom_images ?? (Array.isArray(civitai.customImages) ? civitai.customImages : [])).filter(
+            (image) => image.id !== target.customId,
+          )
+        : civitai.customImages
+      const images =
+        !target.customId && target.archivedFromCivitai
+          ? (result.regular_images ??
+            (Array.isArray(civitai.images)
+              ? civitai.images.filter(
+                  (image) =>
+                    !(
+                      image?.archivedFromCivitai &&
+                      target.localFileName &&
+                      image.localFile === target.localFileName
+                    ),
+                )
+              : civitai.images))
+          : civitai.images
+      return { ...old, metadata: { ...old.metadata, civitai: { ...civitai, images, customImages } } }
     })
     queryClient.setQueryData<ExampleImageFile[]>(['lora', 'example-files', capturedHash], (old) => {
       if (!Array.isArray(old)) return old
@@ -1862,6 +1978,11 @@ function resetShowcaseState(): void {
   lightboxKey.value = 'preview'
   exampleFilter.value = 'all'
   stageMediaFailed.value = false
+  stagePlaceholderFailed.value = false
+  stageLoading.value = false
+  stageMediaReady.value = false
+  stageLoadRequestId += 1
+  clearStageLoadingTimer()
   previewBusyKey.value = ''
   ratingBusyKey.value = ''
   deleteTargetKey.value = null
@@ -1896,7 +2017,7 @@ function clearTriggerCopyTimers(): void {
 }
 
 async function onCopyTriggerWord(word: string): Promise<void> {
-  await copyValue(word, t('webui.detail.triggerWordCopied', { word }))
+  await copyValue(word, t('uiHelpers.clipboard.copied', {}))
 }
 
 function scheduleTriggerWordCopy(word: string): void {
@@ -2076,13 +2197,10 @@ const FIELD_RETURN_SELECTOR: Record<InlineField, string> = {
   modelDescription: '[data-testid="detail-model-description-edit"]',
 }
 
-const triggersExpanded = ref(false)
 const notesExpanded = ref(false)
 const aboutExpanded = ref(false)
 const promptExpanded = ref(false)
 const negativePromptExpanded = ref(false)
-const triggerListEl = ref<HTMLElement | null>(null)
-const triggerOverflow = ref(false)
 const notesBodyEl = ref<HTMLElement | null>(null)
 const notesOverflow = ref(false)
 const aboutBodyEl = ref<HTMLElement | null>(null)
@@ -2107,11 +2225,11 @@ const notesError = computed(() => inlineError.value)
 const headingModelName = computed(() => {
   const current = detail.value
   if (!current) return ''
-  return current.modelName || fileStemLabel(current.fileName) || current.title
+  return current.modelName || stripModelExtension(current.fileName) || current.title
 })
 const displayFileStem = computed(() => {
   const current = detail.value?.fileName || targetFilePath.value.split(/[\\/]/).pop() || ''
-  return fileStemLabel(current)
+  return stripModelExtension(current)
 })
 const actualDiskFileName = computed(() => {
   const base = targetFilePath.value.split(/[\\/]/).pop()
@@ -2155,11 +2273,6 @@ const effectiveShaShort = computed(() => {
 const validModelId = computed(() => validIdValue(detail.value?.modelId))
 const validVersionId = computed(() => validIdValue(detail.value?.versionId))
 
-function fileStemLabel(name: string): string {
-  const base = (name || '').trim()
-  return base.replace(/\.[^./\\]+$/, '')
-}
-
 function validIdValue(value: number | null | undefined): boolean {
   return value !== null && value !== undefined && String(value).trim() !== '' && String(value) !== '0'
 }
@@ -2196,8 +2309,6 @@ function resetInlineState(force = false): void {
 }
 
 function checkInlineOverflows(): void {
-  const tl = triggerListEl.value
-  triggerOverflow.value = tl ? tl.scrollHeight > tl.clientHeight + 2 : false
   const nb = notesBodyEl.value
   notesOverflow.value = nb ? nb.scrollHeight > nb.clientHeight + 2 : false
   const ab = aboutBodyEl.value
@@ -2733,6 +2844,23 @@ async function onCalculateHash(): Promise<void> {
   }
 }
 
+const convertBusy = ref(false)
+
+async function onConvertLegacy(): Promise<void> {
+  if (convertBusy.value || !targetFilePath.value) return
+  convertBusy.value = true
+  try {
+    const res = await convertLegacyModel(targetFilePath.value, props.resourceKind)
+    toast.success(t('webui.detail.legacyConverted', {}))
+    emit('path-changed', res.new_file_path)
+    await queryClient.invalidateQueries({ queryKey: [apiPrefix.value] })
+  } catch (error) {
+    toast.error((error as Error)?.message || t('webui.detail.legacyConvertFailed', {}))
+  } finally {
+    convertBusy.value = false
+  }
+}
+
 onMounted(() => {
   void nextTick(checkInlineOverflows)
 })
@@ -2740,7 +2868,6 @@ onMounted(() => {
 watch(
   [
     () => detail.value?.triggerWords,
-    triggersExpanded,
     notesExpanded,
     aboutExpanded,
     promptExpanded,
@@ -3835,6 +3962,7 @@ watch(
 )
 
 onBeforeUnmount(() => {
+  stageLoadRequestId += 1
   clearStageLoadingTimer()
   clearTriggerCopyTimers()
   cleanupTriggerSort()
@@ -3927,11 +4055,26 @@ onBeforeUnmount(() => {
                 <div v-if="stageBackdropSrc" class="lm-stage-backdrop" aria-hidden="true">
                   <img :src="stageBackdropSrc" alt="" class="lm-stage-backdrop-img" loading="eager" draggable="false" />
                 </div>
+                <img
+                  v-if="stagePlaceholderShown"
+                  class="lm-detail-media"
+                  :class="[stageFit === 'contain' ? 'is-contain' : 'is-fill', { 'is-blurred': stageBlurActive }]"
+                  :src="stagePlaceholderSrc"
+                  alt=""
+                  aria-hidden="true"
+                  :style="stageBlurStyle"
+                  :data-blurred="stageBlurActive ? 'true' : undefined"
+                  loading="eager"
+                  decoding="async"
+                  draggable="false"
+                  data-testid="detail-hero-placeholder"
+                  @error="onStagePlaceholderError"
+                />
                 <video
                   v-if="stageShowVideo"
                   class="lm-detail-media"
                   :class="[stageFit === 'contain' ? 'is-contain' : 'is-fill', { 'is-blurred': stageBlurActive }]"
-                  :src="stageVideoSrc"
+                  :src="stageVideoPlaybackSrc"
                   :style="stageBlurStyle"
                   :data-blurred="stageBlurActive ? 'true' : undefined"
                   controls
@@ -3949,7 +4092,7 @@ onBeforeUnmount(() => {
                 <img
                   v-else-if="!stageUsingFallback"
                   class="lm-detail-media cursor-zoom-in transition-opacity duration-200"
-                  :class="[stageFit === 'contain' ? 'is-contain' : 'is-fill', { 'is-blurred': stageBlurActive, 'opacity-60': stageLoading }]"
+                  :class="[stageFit === 'contain' ? 'is-contain' : 'is-fill', { 'is-blurred': stageBlurActive, 'opacity-0': stageFullImageHidden, 'is-interactive': !stageFullImageHidden }]"
                   :src="stageImageSrc"
                   :alt="stageAlt"
                   :style="stageBlurStyle"
@@ -3958,7 +4101,7 @@ onBeforeUnmount(() => {
                   decoding="async"
                   draggable="false"
                   data-testid="detail-hero-image"
-                  @load="onStageMediaLoaded"
+                  @load="onStageImageLoaded"
                   @error="onStageImageError"
                   @click="openLightbox"
                 />
@@ -3982,7 +4125,15 @@ onBeforeUnmount(() => {
                   <div class="absolute inset-x-0 top-0 h-[3px] overflow-hidden bg-accent/15">
                     <div class="lm-stage-load-bar h-full w-1/3 bg-accent" />
                   </div>
-                  <div class="flex h-full w-full items-center justify-center">
+                  <div
+                    v-if="stagePlaceholderShown"
+                    class="absolute bottom-2.5 left-2.5 flex max-w-[calc(100%-1.25rem)] items-center gap-1.5 rounded-full border border-[var(--lm-glass-border)] bg-[var(--lm-glass)] px-2.5 py-1.5 lm-t-micro font-medium text-[var(--lm-on-art)] shadow-lg backdrop-blur-md"
+                    data-testid="detail-stage-loading-compact"
+                  >
+                    <LoaderCircle :size="12" :stroke-width="2" class="shrink-0 animate-spin text-accent" aria-hidden="true" />
+                    <span class="truncate">{{ t('webui.detail.stageLoading', {}) }}</span>
+                  </div>
+                  <div v-else class="flex h-full w-full items-center justify-center">
                     <div class="flex items-center gap-2 rounded-full border border-[var(--lm-glass-border)] bg-[var(--lm-glass)] px-3.5 py-2 lm-t-micro font-medium text-[var(--lm-on-art)] shadow-lg backdrop-blur-md">
                       <LoaderCircle :size="14" :stroke-width="1.8" class="animate-spin text-accent" aria-hidden="true" />
                       <span>{{ t('webui.detail.stageLoading', {}) }}</span>
@@ -4013,10 +4164,10 @@ onBeforeUnmount(() => {
                   <button
                     v-if="stageImageSendable"
                     type="button"
-                    class="grid h-11 w-11 place-items-center rounded-full border border-[var(--lm-glass-border)] bg-[var(--lm-glass)] text-[var(--lm-on-art)] backdrop-blur-md transition-colors hover:bg-black/60 disabled:opacity-50 lg:h-9 lg:w-9"
+                    class="grid h-11 w-11 place-items-center rounded-full border border-[var(--lm-glass-border)] bg-[var(--lm-glass)] text-[var(--lm-on-art)] backdrop-blur-md transition-colors hover:bg-black/60 disabled:cursor-not-allowed disabled:opacity-50 lg:h-9 lg:w-9"
                     :aria-label="t('modals.model.showcase.sendImage', {})"
-                    :title="t('modals.model.showcase.sendImage', {})"
-                    :disabled="imageSendBusy"
+                    :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : t('modals.model.showcase.sendImage', {})"
+                    :disabled="imageSendBusy || isWorkflowStandalone"
                     data-testid="detail-stage-send-image"
                     @click.stop="onLightboxSendImage(selectedKey)"
                   >
@@ -4141,7 +4292,7 @@ onBeforeUnmount(() => {
                         v-if="showHeroVideo"
                         class="lm-detail-media"
                         :class="{ 'is-blurred': heroBlurActive }"
-                        :src="previewSrc"
+                        :src="videoFirstFrameUrl(previewSrc)"
                         :style="heroBlurStyle"
                         muted
                         playsinline
@@ -4168,7 +4319,7 @@ onBeforeUnmount(() => {
                         v-if="item.example?.isVideo"
                         class="lm-detail-media"
                         :class="{ 'is-blurred': showcaseItemBlurred(item) }"
-                        :src="runtime.mediaUrl(item.example?.url || '')"
+                        :src="videoFirstFrameUrl(runtime.mediaUrl(item.example?.url || ''))"
                         :style="item.example ? exampleBlurStyle(item.example) : undefined"
                         muted
                         playsinline
@@ -4246,11 +4397,11 @@ onBeforeUnmount(() => {
                     <span
                       class="lm-t-micro inline-flex h-5 items-center rounded-md px-1.5 font-medium"
                       :class="
-                        activeExample.source === 'custom'
+                        activeExample.source === 'custom' && !activeExample.archivedFromCivitai
                           ? 'bg-accent-soft text-accent'
                           : 'bg-surface-2 text-subtle'
                       "
-                    >{{ activeExample.source === 'custom' ? t('modals.model.samplingPresets.custom', {}) : examplePlatformLabel(activeExample) }}</span>
+                    >{{ exampleSourceBadgeLabel(activeExample) }}</span>
                   </div>
 
                   <div v-if="activeExample" class="flex shrink-0 items-center gap-1.5">
@@ -4326,8 +4477,8 @@ onBeforeUnmount(() => {
                     type="button"
                     class="grid h-7 w-7 shrink-0 place-items-center self-start rounded-md border border-line bg-surface text-subtle transition-colors hover:border-accent-border hover:bg-accent-soft hover:text-accent"
                     :aria-label="t('webui.detail.sendParamsToWorkflow', {})"
-                    :title="t('webui.detail.sendParamsToWorkflow', {})"
-                    :disabled="genParamsSendBusy"
+                    :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : t('webui.detail.sendParamsToWorkflow', {})"
+                    :disabled="genParamsSendBusy || isWorkflowStandalone"
                     data-testid="detail-send-gen-params"
                     @click="onSendGenParamsToWorkflow"
                   >
@@ -4345,8 +4496,8 @@ onBeforeUnmount(() => {
                         type="button"
                         class="grid h-8 w-8 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink lg:h-7 lg:w-7"
                         :aria-label="t('webui.detail.sendPromptToWorkflow', {})"
-                        :title="t('webui.detail.sendPromptToWorkflow', {})"
-                        :disabled="promptSendBusy"
+                        :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : t('webui.detail.sendPromptToWorkflow', {})"
+                        :disabled="promptSendBusy || isWorkflowStandalone"
                         data-testid="detail-send-prompt-workflow"
                         @click="onSendPromptToWorkflow(false, $event)"
                       >
@@ -4390,8 +4541,8 @@ onBeforeUnmount(() => {
                         type="button"
                         class="grid h-8 w-8 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink lg:h-7 lg:w-7"
                         :aria-label="t('webui.detail.sendNegativePromptToWorkflow', {})"
-                        :title="t('webui.detail.sendNegativePromptToWorkflow', {})"
-                        :disabled="promptSendBusy"
+                        :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : t('webui.detail.sendNegativePromptToWorkflow', {})"
+                        :disabled="promptSendBusy || isWorkflowStandalone"
                         data-testid="detail-send-negative-workflow"
                         @click="onSendPromptToWorkflow(true, $event)"
                       >
@@ -4441,7 +4592,6 @@ onBeforeUnmount(() => {
                     type="button"
                     class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-line-strong bg-surface-2 px-2.5 text-ink-soft transition-colors hover:border-line-bright hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-45 lg:h-8"
                     :disabled="!canManageExamples"
-                    :aria-label="t('webui.detail.contentRating', {})"
                     :title="t('webui.detail.contentRating', {})"
                     data-testid="detail-rating"
                     @click="activeExample && openExampleActions(activeExample, $event, 'rating', 'left')"
@@ -4458,7 +4608,6 @@ onBeforeUnmount(() => {
                     v-else
                     type="button"
                     class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-line-strong bg-surface-2 px-2.5 text-ink-soft transition-colors hover:border-line-bright hover:bg-hover hover:text-ink lg:h-8"
-                    :aria-label="t('webui.detail.contentRating', {})"
                     :disabled="previewRatingBusy"
                     data-testid="detail-preview-rating"
                     aria-haspopup="menu"
@@ -4629,12 +4778,10 @@ onBeforeUnmount(() => {
                   </span>
                   <div class="min-w-0 flex-1">
                     <h2 class="lm-t-h2 font-semibold tracking-[-0.01em] text-ink">
-                      {{ t('webui.detail.loadErrorTitle', {}) }}
+                      {{ loadErrorTitle }}
                     </h2>
                     <p class="lm-t-label mt-1 leading-relaxed text-muted">
-                      {{
-                        t('webui.detail.loadErrorBody', {})
-                      }}
+                      {{ loadErrorBody }}
                     </p>
                     <p
                       v-if="loadErrorDetail"
@@ -4643,8 +4790,23 @@ onBeforeUnmount(() => {
                     >{{ loadErrorDetail }}</p>
                     <div class="mt-3 flex flex-wrap items-center gap-2">
                       <button
+                        v-if="loadErrorIsMissingModel"
                         type="button"
-                        class="lm-t-label inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 font-semibold text-accent-ink transition-colors hover:bg-accent-strong disabled:cursor-not-allowed disabled:opacity-60"
+                        class="lm-t-label inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 font-semibold text-accent-ink transition-colors hover:bg-accent-strong"
+                        data-testid="detail-back-to-library"
+                        @click="backToLibrary"
+                      >
+                        <ArrowLeft :size="12" :stroke-width="2" aria-hidden="true" />
+                        {{ t('webui.library.backToLibrary', {}) }}
+                      </button>
+                      <button
+                        type="button"
+                        class="lm-t-label inline-flex h-8 items-center gap-1.5 rounded-lg px-3 transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+                        :class="
+                          loadErrorIsMissingModel
+                            ? 'border border-line-strong bg-surface font-medium text-ink-soft hover:bg-hover hover:text-ink'
+                            : 'bg-accent font-semibold text-accent-ink hover:bg-accent-strong'
+                        "
                         :disabled="detailsRetrying"
                         data-testid="detail-retry"
                         @click="retryDetails"
@@ -4925,7 +5087,7 @@ onBeforeUnmount(() => {
                       class="inline-flex h-[36px] items-center gap-1.5 rounded-l-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60"
                       :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : sendToWorkflowLabel"
                       :aria-busy="modelSendBusy ? 'true' : undefined"
-                      :disabled="modelSendBusy"
+                      :disabled="modelSendBusy || isWorkflowStandalone"
                       data-testid="detail-send-workflow"
                       @click="onSendModelToWorkflow($event)"
                     >
@@ -4937,9 +5099,9 @@ onBeforeUnmount(() => {
                         <button
                           type="button"
                           class="grid h-[36px] w-8 place-items-center rounded-r-lg border-l border-accent-ink/20 bg-accent text-accent-ink transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60"
-                          :disabled="modelSendBusy"
+                          :disabled="modelSendBusy || isWorkflowStandalone"
                           :aria-label="sendToWorkflowLabel"
-                          :title="sendToWorkflowLabel"
+                          :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : sendToWorkflowLabel"
                           data-testid="detail-send-caret"
                         >
                           <ChevronDown :size="14" :stroke-width="1.8" aria-hidden="true" />
@@ -4971,6 +5133,7 @@ onBeforeUnmount(() => {
                     class="inline-flex h-[36px] items-center gap-1.5 rounded-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60"
                     :title="isWorkflowStandalone ? t('webui.workflow.unavailableStandalone', {}) : sendToWorkflowLabel"
                     :aria-busy="modelSendBusy ? 'true' : undefined"
+                    :disabled="modelSendBusy || isWorkflowStandalone"
                     data-testid="detail-send-workflow"
                     @click="onSendModelToWorkflow($event)"
                   >
@@ -5241,14 +5404,6 @@ onBeforeUnmount(() => {
                     </h2>
                     <div class="flex items-center gap-0.5">
                       <button
-                        v-if="(triggerOverflow || triggersExpanded) && activeInlineField !== 'triggers'"
-                        type="button"
-                        class="rounded-md px-1.5 py-1 text-xs font-medium text-accent hover:bg-accent-soft"
-                        :aria-expanded="triggersExpanded ? 'true' : 'false'"
-                        data-testid="detail-triggers-expand"
-                        @click="triggersExpanded = !triggersExpanded"
-                      >{{ triggersExpanded ? t('webui.detail.collapse', {}) : t('webui.detail.expandAll', {}) }}</button>
-                      <button
                         v-if="activeInlineField !== 'triggers'"
                         type="button"
                         class="lm-field-edit-btn lm-edit-btn-quiet"
@@ -5362,9 +5517,7 @@ onBeforeUnmount(() => {
                   <template v-else>
                     <div
                       v-if="detail.triggerWords.length"
-                      ref="triggerListEl"
                       class="lm-ov-trig-list"
-                      :class="{ 'is-expanded': triggersExpanded }"
                       data-testid="detail-trigger-list"
                     >
                       <button
@@ -5372,12 +5525,13 @@ onBeforeUnmount(() => {
                         :key="word"
                         type="button"
                         class="lm-trig-chip"
-                        :title="t('modals.model.triggerWords.copyOrEditWord', {})"
+                        :title="word"
+                        :aria-label="`${word} — ${t('modals.model.triggerWords.copyOrEditWord', {})}`"
                         data-testid="detail-trigger-word"
                         @click="scheduleTriggerWordCopy(word)"
                         @dblclick="onTriggerChipDoubleClick(word, index, $event)"
                       >
-                        <span class="truncate">{{ word }}</span>
+                        <span>{{ word }}</span>
                       </button>
                     </div>
                     <p v-else class="mt-1 text-xs text-subtle" data-testid="detail-no-trigger-words">{{ t('modals.model.triggerWords.noTriggerWordsNeeded', {}) }}</p>
@@ -5388,7 +5542,7 @@ onBeforeUnmount(() => {
                 <div v-if="capabilities.triggerMode === 'compact' && activeInlineField !== 'triggers'" class="mt-2.5 flex items-center gap-2 rounded-lg border border-line bg-surface/60 px-3 py-1.5" data-testid="detail-trigger-compact-strip">
                   <span class="shrink-0 text-xs font-medium text-muted">{{ t('modals.model.triggerWords.label', {}) }}</span>
                   <div class="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-                    <button v-for="word in detail.triggerWords" :key="word" type="button" class="lm-trig-chip" style="height:24px" :title="word" data-testid="detail-trigger-word" @click="onCopyTriggerWord(word)"><span class="truncate">{{ word }}</span></button>
+                    <button v-for="word in detail.triggerWords" :key="word" type="button" class="lm-trig-chip lm-trig-chip-compact" :title="word" :aria-label="`${word} — ${t('modals.model.triggerWords.copyOrEditWord', {})}`" data-testid="detail-trigger-word" @click="onCopyTriggerWord(word)"><span>{{ word }}</span></button>
                   </div>
                   <button type="button" class="lm-field-edit-btn lm-edit-btn-quiet" :aria-label="t('modals.model.triggerWords.edit', {})" :title="t('modals.model.triggerWords.edit', {})" data-testid="detail-edit-triggers" @click="startInlineEdit('triggers', $event.currentTarget)">
                     <Pencil :size="14" :stroke-width="1.8" aria-hidden="true" />
@@ -5493,8 +5647,12 @@ onBeforeUnmount(() => {
                   <button type="button" class="font-medium text-accent hover:underline" data-testid="detail-model-description-add" @click="startInlineEdit('modelDescription', $event.currentTarget)">{{ t('common.actions.add') }}</button>
                 </div>
 
-                <!-- Quiet pinned Overview footer: hash fingerprints on the left, CivitAI IDs on the right, group-level wrap only. -->
+                <!-- Quiet pinned Overview footer: hash fingerprints on the left, Civitai IDs on the right, group-level wrap only. -->
                 <div class="mt-auto pt-4">
+                  <div v-if="detail.legacyFormat" class="mb-3 flex items-center justify-between gap-3 rounded border border-line px-3 py-2" data-testid="detail-legacy-notice">
+                    <span class="lm-t-label text-ink-soft">{{ t('webui.detail.legacyNotice', {}) }}</span>
+                    <button type="button" class="lm-hash-calc shrink-0" :disabled="convertBusy" data-testid="detail-convert-legacy" @click="onConvertLegacy">{{ convertBusy ? t('webui.detail.legacyConverting', {}) : t('webui.detail.legacyConvert', {}) }}</button>
+                  </div>
                   <div class="lm-hash-footnote" role="group" :aria-label="t('webui.detail.hashesAndIds', {})" data-testid="detail-hash-footer">
                     <div class="lm-hash-group">
                       <span class="lm-hash-entry">
@@ -5503,11 +5661,11 @@ onBeforeUnmount(() => {
                           type="button"
                           class="lm-hash-chip"
                           :class="{ 'is-copied': copiedKey === 'sha' }"
-                          :aria-label="t('webui.detail.copyHash', {})"
                           :title="effectiveSha"
                           data-testid="detail-copy-hash"
                           @click="copyInlineValue('sha', effectiveSha, t('webui.detail.hashCopied', {}))"
                         >
+                          <span class="sr-only">{{ t('webui.detail.copyHash', {}) }}</span>
                           <span class="lm-hash-kind">SHA256</span>
                           <span class="lm-hash-value" :title="effectiveSha" data-testid="detail-meta-sha">{{ effectiveShaShort }}</span>
                           <Check v-if="copiedKey === 'sha'" :size="12" :stroke-width="2" aria-hidden="true" />
@@ -5524,11 +5682,11 @@ onBeforeUnmount(() => {
                         type="button"
                         class="lm-hash-chip"
                         :class="{ 'is-copied': copiedKey === 'auto' }"
-                        :aria-label="t('webui.detail.copyAutoV3', {})"
                         :title="detail.autov3"
                         data-testid="detail-copy-autov3"
                         @click="copyInlineValue('auto', detail.autov3)"
                       >
+                        <span class="sr-only">{{ t('webui.detail.copyAutoV3', {}) }}</span>
                         <span class="lm-hash-kind">AutoV3</span>
                         <span class="lm-hash-value" :title="detail.autov3" data-testid="detail-meta-autov3">{{ detail.autov3 }}</span>
                         <Check v-if="copiedKey === 'auto'" :size="12" :stroke-width="2" aria-hidden="true" />
@@ -5542,11 +5700,11 @@ onBeforeUnmount(() => {
                         type="button"
                         class="lm-hash-chip"
                         :class="{ 'is-copied': copiedKey === 'mid' }"
-                        :aria-label="t('webui.detail.copyModelId', {})"
                         :title="String(detail.modelId)"
                         data-testid="detail-copy-model-id"
                         @click="copyInlineValue('mid', String(detail.modelId))"
                       >
+                        <span class="sr-only">{{ t('webui.detail.copyModelId', {}) }}</span>
                         <span class="lm-hash-kind">{{ t('modals.model.metadata.civitaiModelId', {}) }}</span>
                         <span class="lm-hash-value" data-testid="detail-meta-model-id">{{ detail.modelId }}</span>
                         <Check v-if="copiedKey === 'mid'" :size="12" :stroke-width="2" aria-hidden="true" />
@@ -5557,11 +5715,11 @@ onBeforeUnmount(() => {
                         type="button"
                         class="lm-hash-chip"
                         :class="{ 'is-copied': copiedKey === 'vid' }"
-                        :aria-label="t('webui.detail.copyVersionId', {})"
                         :title="String(detail.versionId)"
                         data-testid="detail-copy-version-id"
                         @click="copyInlineValue('vid', String(detail.versionId))"
                       >
+                        <span class="sr-only">{{ t('webui.detail.copyVersionId', {}) }}</span>
                         <span class="lm-hash-kind">{{ t('modals.model.metadata.civitaiVersionId', {}) }}</span>
                         <span class="lm-hash-value" data-testid="detail-meta-version-id">{{ detail.versionId }}</span>
                         <Check v-if="copiedKey === 'vid'" :size="12" :stroke-width="2" aria-hidden="true" />
@@ -5649,7 +5807,7 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
 
-                <!-- Missing example_images_path hint banner (shown even when CivitAI examples exist) -->
+                <!-- Missing example_images_path hint banner (shown even when Civitai examples exist) -->
                 <div
                   v-if="!exampleImagesPath"
                   class="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-amber/35 bg-amber/10 px-3 py-2"
@@ -5739,7 +5897,7 @@ onBeforeUnmount(() => {
                           v-if="example.isVideo"
                           class="lm-detail-media"
                           :class="{ 'is-blurred': isExampleBlurred(example) }"
-                          :src="runtime.mediaUrl(example.url)"
+                          :src="videoFirstFrameUrl(runtime.mediaUrl(example.url))"
                           :style="exampleBlurStyle(example)"
                           :data-blurred="isExampleBlurred(example) ? 'true' : undefined"
                           muted
@@ -5789,7 +5947,8 @@ onBeforeUnmount(() => {
                         ]"
                         data-testid="detail-example-source-badge"
                         :data-source="example.source"
-                      >{{ examplePlatformLabel(example).toUpperCase() }}</span>
+                        :data-archived="example.archivedFromCivitai ? 'true' : undefined"
+                      >{{ exampleSourceBadgeLabel(example).toUpperCase() }}</span>
 
                       <button
                         type="button"
@@ -5916,6 +6075,7 @@ onBeforeUnmount(() => {
   <ExampleDeleteDialog
     :open="deleteDialogOpen"
     :example-name="deleteExampleName"
+    :archived="Boolean(deleteTarget?.archivedFromCivitai)"
     :busy="deleteBusy"
     :error="deleteError"
     @cancel="cancelDeleteExample"
@@ -6096,7 +6256,7 @@ onBeforeUnmount(() => {
   mask-image: linear-gradient(to right, transparent 0, #000 20px, #000 calc(100% - 20px), transparent 100%);
 }
 
-/* Sanitized CivitAI descriptions rendered with v-html. */
+/* Sanitized Civitai descriptions rendered with v-html. */
 .lm-detail-description {
   --lm-read-leading: var(--lm-lh-read);
   font-family: var(--font-sans);
@@ -6269,31 +6429,30 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   align-content: flex-start;
   gap: 6px;
-  max-height: 62px;
   margin-top: 7px;
-  overflow: hidden;
-}
-.lm-ov-trig-list.is-expanded {
-  max-height: 138px;
-  overflow-y: auto;
-  padding-right: 4px;
-  scrollbar-width: thin;
 }
 .lm-trig-chip {
   display: inline-flex;
-  height: 30px;
+  min-height: 30px;
   max-width: 100%;
   align-items: center;
-  overflow: hidden;
   border: 1px solid var(--lm-line-strong);
   border-radius: 6px;
   background: var(--lm-ground);
-  padding: 0 10px;
+  padding: 4px 10px;
   font-family: var(--font-mono);
   font-size: var(--lm-fs-label);
+  line-height: 1.4;
   color: var(--lm-ink-soft);
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
   cursor: copy;
   transition: border-color 140ms ease, background-color 140ms ease;
+}
+.lm-trig-chip-compact {
+  min-height: 24px;
+  padding: 2px 8px;
 }
 .lm-trig-chip:hover {
   border-color: var(--lm-accent-border);

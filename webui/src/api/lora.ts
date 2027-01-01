@@ -181,7 +181,7 @@ export async function fetchLoraDetails(
   return client.get<LoraDetailsResponse>(modelApiUrl(prefix, 'details'), { query, signal })
 }
 
-/** Full CivitAI metadata for one file; used when the cache entry needs a refresh. */
+/** Full Civitai metadata for one file; used when the cache entry needs a refresh. */
 export async function fetchLoraMetadata(
   filePath: string,
   client: HttpClient = defaultHttp,
@@ -192,7 +192,7 @@ export async function fetchLoraMetadata(
   return client.get<LoraMetadataResponse>(modelApiUrl(prefix, 'metadata'), { query, signal })
 }
 
-/** CivitAI versions for a model. The legacy endpoint returns a bare array. */
+/** Civitai versions for a model. The legacy endpoint returns a bare array. */
 export async function fetchCivitaiVersions(
   modelId: number | string,
   client: HttpClient = defaultHttp,
@@ -204,7 +204,7 @@ export async function fetchCivitaiVersions(
     { signal },
   )
   if (!Array.isArray(data)) {
-    throw new Error((data && typeof data === 'object' && data.error) || 'Could not load CivitAI versions')
+    throw new Error((data && typeof data === 'object' && data.error) || 'Could not load Civitai versions')
   }
   return data
 }
@@ -303,15 +303,21 @@ export async function setExampleNsfwLevel(
   return assertSuccess(data, 'Could not update the content rating')
 }
 
-/** Delete one custom example (file + sidecar entry) by its short id. */
+/**
+ * Delete one custom example (file + sidecar entry) by its short id, or an
+ * archived historical example by `options.localFile` when `shortId` is null.
+ */
 export async function deleteExampleImage(
   modelHash: string,
-  shortId: string,
+  shortId: string | null,
   client: HttpClient = defaultHttp,
+  options?: { localFile?: string; url?: string },
 ): Promise<ExampleMediaMutationResponse> {
-  const data = await client.post<ExampleMediaMutationResponse>(LORA_ENDPOINTS.deleteExampleImage, {
-    body: { model_hash: modelHash, short_id: shortId },
-  })
+  const body: Record<string, unknown> = { model_hash: modelHash }
+  if (shortId) body.short_id = shortId
+  if (options?.localFile) body.local_file = options.localFile
+  if (options?.url) body.url = options.url
+  const data = await client.post<ExampleMediaMutationResponse>(LORA_ENDPOINTS.deleteExampleImage, { body })
   return assertSuccess(data, 'Could not delete the example')
 }
 
@@ -446,7 +452,7 @@ export async function saveModelMetadata(
   })
 }
 
-/** Refresh one model's CivitAI metadata by hash/path (`fetch-civitai`). */
+/** Refresh one model's Civitai metadata by hash/path (`fetch-civitai`). */
 export async function fetchModelMetadataRefresh(
   filePath: string,
   client: HttpClient = defaultHttp,
@@ -536,6 +542,29 @@ export async function calculateModelHash(
     throw new Error(data?.error || 'Failed to calculate model hash')
   }
   return data
+}
+
+export interface ConvertLegacyModelResponse {
+  success?: boolean
+  new_file_path?: string
+  backup_path?: string
+  error?: string
+}
+
+/** Convert a legacy torch checkpoint to safetensors; the original is kept as a backup. */
+export async function convertLegacyModel(
+  filePath: string,
+  prefix = 'loras',
+  client: HttpClient = defaultHttp,
+): Promise<ConvertLegacyModelResponse & { new_file_path: string }> {
+  const data = await client.post<ConvertLegacyModelResponse>(
+    modelApiUrl(prefix, 'convert-legacy'),
+    { body: { file_path: filePath } },
+  )
+  if (!data || data.success === false || !data.new_file_path) {
+    throw new Error(data?.error || 'Failed to convert model')
+  }
+  return { ...data, new_file_path: data.new_file_path }
 }
 
 export interface ActiveFiltersMirror {
@@ -744,6 +773,16 @@ export async function fetchUnifiedFolderNodes(client: HttpClient = defaultHttp, 
   return data?.tree && typeof data.tree === 'object' ? convert(data.tree, '') : []
 }
 
+/** Flat relative folder paths from `/folders?include_empty=1` without nested tree conversion. */
+export async function fetchAllFolderPaths(client: HttpClient = defaultHttp, prefix: string = 'loras'): Promise<string[]> {
+  const data = await client.get<{ folders?: unknown }>(modelApiUrl(prefix, 'folders'), {
+    query: new URLSearchParams({ include_empty: '1' }),
+  })
+  return Array.isArray(data?.folders)
+    ? data.folders.filter((item): item is string => typeof item === 'string' && item.length > 0)
+    : []
+}
+
 export async function createModelFolder(
   absFolderPath: string,
   client: HttpClient = defaultHttp,
@@ -906,7 +945,7 @@ export async function stopExampleImagesSync(client: HttpClient = defaultHttp): P
   await client.post('/api/lm/stop-example-images', { body: {} })
 }
 
-/** Start CivitAI example-images download for model hashes (progress via WS / task dock). */
+/** Start Civitai example-images download for model hashes (progress via WS / task dock). */
 export async function startExampleImagesDownload(
   modelHashes: string[],
   force = false,
@@ -1001,7 +1040,7 @@ export async function relinkModelCivitai(
   if (input.source === 'civarchive') body.source = 'civarchive'
   return assertOk(
     await client.post<Record<string, unknown>>(modelApiUrl(prefix, 'relink-civitai'), { body }),
-    'Could not relink model to CivitAI',
+    'Could not relink model to Civitai',
   )
 }
 

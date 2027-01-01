@@ -1,15 +1,19 @@
-# LoRA Manager · Studio Console SPA
+# LoRA Manager · New UI SPA
 
 The next-generation WebUI for LoRA Manager. This package is a standalone
 Vue 3 + TypeScript + Vite SPA. It builds to `../static/webui/` and is served by
 the existing aiohttp server through `py/routes/webui_next.py`; it is **not** a
 Node production runtime and does not touch `web/` or `vue-widgets/`.
 
+> Terminology: "Studio Console" was an early design codename, not the product
+> name. Use **New UI** while the Classic UI is available and **LoRA Manager UI**
+> once only this interface remains.
+
 ## Status — LoRA Library + detail focus view
 
 Implemented and verified against the live API and a sandbox library:
 
-- Studio Console shell: top navigation, search + search options, theme menu
+- New UI shell: top navigation, search + search options, theme menu
   (light / dark / auto, preserving the legacy `lora_manager_theme*` keys),
   folder rail with counts, library status popover, responsive layouts.
 - **Wide-screen calibration**: role-based type tokens (`--lm-fs-*` / `.lm-t-*`)
@@ -21,7 +25,7 @@ Implemented and verified against the live API and a sandbox library:
   (filename / model name / tags by default; creator and trigger words opt-in),
   sort menu, Favorites / Updates filters, active search chip, empty / error /
   loading states, incremental loading (60/page, intersection observer + Load
-  more), and a fixed-height Studio Console card.
+  more), and a fixed-height library card.
 - Card: 4:5 cover, title overlaid at the bottom (3-line clamp, short 38% bottom
   fade + strong title shadow so the artwork stays visible), type
   badge (`LORA` / `DORA` / `LYCORIS`), update chip, mature-content blur with
@@ -84,13 +88,7 @@ Implemented and verified against the live API and a sandbox library:
   on open, Esc/backdrop close, viewport clamping and scroll/resize dismissal.
   Kept on the native browser menu in bulk mode.
 
-Still on the classic UI for this slice (tracked in
-`docs/webui-rewrite/README.md`): example-image download sync, advanced filter inspector and saved presets, metadata editing (tags/notes/source),
-Send to ComfyUI, bulk tags/move/delete, bulk right-click menu, download wizard
-in-page, hover preview cycling, card-info display preferences, grouped-mode
-card treatment, translations for new `webui.*` strings, and the remaining
-pages (Recipes, Checkpoints, Embeddings, Other, Workflows, Wildcards,
-Statistics, Settings/Doctor/Help).
+Design rules for the New UI: [`docs/webui-rewrite/design-principles.md`](../docs/webui-rewrite/design-principles.md).
 
 ## Run it
 
@@ -99,13 +97,13 @@ Run through the real server (recommended):
 ```bash
 # from the repository root, with the build already present in static/webui/
 python standalone.py --port 8188
-# open http://127.0.0.1:8188/loras and use the brand menu's New UI [Beta] switch
+# open http://127.0.0.1:8188/loras and use the brand menu's or Settings' New UI [Beta] switch
 ```
 
 The new UI is selected by the single preference cookie `lm_ui_mode=next`
 (`DEFAULT_UI_MODE` in `py/routes/webui_next.py` is `legacy` during Beta). The
-brand-menu switch in either shell writes this cookie and reloads the current
-page; there are no `?ui=` query parameters. In standalone mode, top-level page
+New UI switch in the brand menu or Settings → General (both shells) writes this
+cookie and reloads the current page; there are no `?ui=` query parameters. In standalone mode, top-level page
 navigation from another local origin (for example clicking the link in a
 dashboard on another port) is allowed, while cross-origin API calls and
 embedded frames stay blocked. In ComfyUI plugin mode the same switch works
@@ -153,7 +151,7 @@ webui/src/
   app/           AppHeader, FolderRail, FolderPicker (narrow viewports)
   components/    ToastHost and shared UI
   router/        Vue Router history mode + library URL-state seeding
-  styles/        Studio Console tokens (dark + light), responsive type tokens,
+  styles/        New UI tokens (dark + light), responsive type tokens,
                  Tailwind v4 theme mapping
 ```
 

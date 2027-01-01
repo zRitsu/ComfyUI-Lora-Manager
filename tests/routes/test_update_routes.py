@@ -604,6 +604,111 @@ async def test_get_nightly_version_filters_bundle_only_commits(monkeypatch):
     assert compare_ok is True
 
 
+class _RecentCommitsDownloader:
+    """Returns recent main commits plus a tip commit payload."""
+
+    commit_sha = "8888888"
+    commit_date = "2026-07-28T12:00:00Z"
+
+    def __init__(self):
+        self.urls = []
+
+    async def make_request(self, method, url, **kwargs):
+        self.urls.append(url)
+        if "/commits?" in url:
+            return True, [
+                {
+                    "sha": "abcdef1234567890",
+                    "commit": {
+                        "message": "fix: newest change\n\nbody",
+                        "committer": {"date": "2026-07-29T12:00:00Z"},
+                    },
+                },
+                {
+                    "sha": "1111111234567890",
+                    "commit": {
+                        "message": "chore(webui): rebuild static bundle",
+                        "committer": {"date": "2026-07-29T11:00:00Z"},
+                    },
+                },
+                {
+                    "sha": "2222222234567890",
+                    "commit": {
+                        "message": "feat: earlier change",
+                        "committer": {"date": "2026-07-28T12:00:00Z"},
+                    },
+                },
+            ]
+        if "/releases" in url:
+            return True, []
+        if "/compare/" in url:
+            return True, {"status": "identical", "ahead_by": 0, "behind_by": 0}
+        return True, {
+            "sha": self.commit_sha,
+            "commit": {
+                "message": "chore(webui): rebuild static bundle",
+                "committer": {"date": self.commit_date},
+            },
+        }
+
+
+@pytest.mark.asyncio
+async def test_get_recent_main_commits_filters_bundle_rebuilds(monkeypatch):
+    downloader = _RecentCommitsDownloader()
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(downloader))
+
+    commits = await update_routes.UpdateRoutes._get_recent_main_commits()
+
+    assert commits == [
+        {"hash": "abcdef1", "subject": "fix: newest change", "date": "2026-07-29"},
+        {"hash": "2222222", "subject": "feat: earlier change", "date": "2026-07-28"},
+    ]
+    assert any("sha=main" in url and "per_page=20" in url for url in downloader.urls)
+
+
+@pytest.mark.asyncio
+async def test_get_recent_main_commits_failure_returns_empty(monkeypatch, caplog):
+    caplog.set_level(logging.WARNING)
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(OfflineDownloader()))
+
+    commits = await update_routes.UpdateRoutes._get_recent_main_commits()
+
+    assert commits == []
+    assert "Failed to fetch recent GitHub commits" in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_check_updates_nightly_up_to_date_includes_recent_commits(monkeypatch, tmp_path):
+    monkeypatch.setattr(update_routes, "get_downloader", lambda: _stub_downloader(_RecentCommitsDownloader()))
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_get_local_version", staticmethod(lambda: "v1.0.0"))
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_get_git_info",
+        staticmethod(lambda: {
+            "commit_hash": "abcdef1234567890",
+            "short_hash": "abcdef1",
+            "branch": "main",
+            "commit_date": "2026-07-29",
+        }),
+    )
+    routes_file = tmp_path / "py" / "routes" / "update_routes.py"
+    routes_file.parent.mkdir(parents=True)
+    routes_file.write_text("")
+    monkeypatch.setattr(update_routes, "__file__", str(routes_file))
+    (tmp_path / ".git").mkdir()
+
+    resp = await update_routes.UpdateRoutes.check_updates(_fake_request(query_params={"nightly": "true"}))
+    data = _raw_body(resp)
+
+    assert data["success"] is True
+    assert data["update_available"] is False
+    assert data["behind_by"] == 0
+    assert data["recent_commits"] == [
+        {"hash": "abcdef1", "subject": "fix: newest change", "date": "2026-07-29"},
+        {"hash": "2222222", "subject": "feat: earlier change", "date": "2026-07-28"},
+    ]
+
+
 class _LocalAheadDownloader:
     commit_sha = "5555555"
     commit_date = "2026-07-27T12:00:00Z"
@@ -951,6 +1056,51 @@ async def test_self_update_guard_blocks_env_opt_out(monkeypatch, tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_perform_update_returns_previous_version(monkeypatch, tmp_path):
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_installed_version_label",
+        staticmethod(lambda: "v1.3.4"),
+    )
+
+    async def _fake_zip(*args, **kwargs):
+        return True, "v1.4.0"
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_download_and_replace_zip", staticmethod(_fake_zip))
+
+    resp = await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": False}))
+    data = _raw_body(resp)
+
+    assert data["success"] is True
+    assert data["new_version"] == "v1.4.0"
+    assert data["previous_version"] == "v1.3.4"
+
+
+@pytest.mark.asyncio
+async def test_switch_channel_returns_previous_version(monkeypatch, tmp_path):
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_installed_version_label",
+        staticmethod(lambda: "main-abcdef1"),
+    )
+
+    async def _fake_zip(*args, **kwargs):
+        return True, "v2.0.0"
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_download_and_replace_zip", staticmethod(_fake_zip))
+
+    resp = await update_routes.UpdateRoutes.switch_channel(_fake_request({"channel": "release"}))
+    data = _raw_body(resp)
+
+    assert data["success"] is True
+    assert data["channel"] == "release"
+    assert data["new_version"] == "v2.0.0"
+    assert data["previous_version"] == "main-abcdef1"
+
+
+@pytest.mark.asyncio
 async def test_self_update_guard_blocks_feature_branch(monkeypatch, tmp_path):
     repo = _init_real_repo(tmp_path, branch="main")
     repo.create_head("feature/webui-rewrite")
@@ -1008,6 +1158,100 @@ async def test_self_update_guard_ignores_zip_and_placeholder_git_dirs(monkeypatc
     assert update_routes.UpdateRoutes._self_update_block_reason(str(tmp_path)) is None
     (tmp_path / ".git").mkdir()
     assert update_routes.UpdateRoutes._self_update_block_reason(str(tmp_path)) is None
+
+
+@pytest.mark.asyncio
+async def test_check_updates_failure_still_returns_local_context_and_block_info(monkeypatch, tmp_path):
+    repo = _init_real_repo(tmp_path, branch="main")
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+    (tmp_path / "tracked.txt").write_text("dirty source")
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_get_local_version", staticmethod(lambda: "v1.3.4"))
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_get_git_info",
+        staticmethod(lambda: {"short_hash": "abc1234", "branch": "main", "commit_date": "2026-01-01"}),
+    )
+
+    async def _fail_remote(*args, **kwargs):
+        raise update_routes._UpdateCheckFetchError("GitHub rate limit exceeded")
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_fetch_remote_update_info", staticmethod(_fail_remote))
+    data = _raw_body(await update_routes.UpdateRoutes.check_updates(
+        _fake_request(query_params={"nightly": "false"}, app={})
+    ))
+
+    assert data["success"] is False
+    assert "rate limit" in data["error"]
+    assert "latest_version" not in data
+    assert data["current_version"] == "v1.3.4"
+    assert data["has_git"] is True
+    assert data["git_info"]["short_hash"] == "abc1234"
+    assert data["self_update_block"]["code"] == "dirty"
+    assert repo.head.commit is not None
+
+
+@pytest.mark.asyncio
+async def test_perform_and_switch_surface_git_update_failure_detail(monkeypatch, tmp_path):
+    _init_real_repo(tmp_path, branch="main")
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+
+    async def _fail_git(*args, **kwargs):
+        return False, "git fetch failed: simulated network timeout"
+
+    monkeypatch.setattr(update_routes.UpdateRoutes, "_perform_git_update", staticmethod(_fail_git))
+
+    update_resp = _raw_body(await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": True})))
+    switch_resp = _raw_body(await update_routes.UpdateRoutes.switch_channel(_fake_request({"channel": "nightly"})))
+
+    assert update_resp["success"] is False
+    assert update_resp["error"] == "git fetch failed: simulated network timeout"
+    assert switch_resp["success"] is False
+    assert switch_resp["error"] == "git fetch failed: simulated network timeout"
+
+
+@pytest.mark.asyncio
+async def test_perform_git_update_giterror_returns_detail(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    class GitError(Exception):
+        pass
+
+    class _Remote:
+        def fetch(self, **kwargs):
+            raise GitError("stderr: could not read from remote repository")
+
+    class _Repo:
+        def __init__(self, path):
+            self.remotes = types.SimpleNamespace(origin=_Remote())
+
+    fake_git = types.SimpleNamespace(
+        Repo=_Repo,
+        exc=types.SimpleNamespace(GitError=GitError),
+    )
+    monkeypatch.setitem(sys.modules, "git", fake_git)
+
+    success, detail = await update_routes.UpdateRoutes._perform_git_update(str(tmp_path), nightly=False)
+
+    assert success is False
+    assert "could not read from remote repository" in detail
+
+
+@pytest.mark.asyncio
+async def test_guard_403_includes_structured_self_update_block(monkeypatch, tmp_path):
+    _wire_fake_plugin_root(monkeypatch, tmp_path)
+    monkeypatch.setenv("LORA_MANAGER_DISABLE_SELF_UPDATE", "1")
+    monkeypatch.setattr(
+        update_routes.UpdateRoutes,
+        "_download_and_replace_zip",
+        staticmethod(lambda *args, **kwargs: pytest.fail("blocked update must not download")),
+    )
+
+    resp = await update_routes.UpdateRoutes.perform_update(_fake_request({"nightly": False}))
+    data = _raw_body(resp)
+
+    assert resp.status == 403
+    assert data["self_update_block"]["code"] == "env"
 
 class _ForbiddenGithubDownloader:
     def __init__(self):

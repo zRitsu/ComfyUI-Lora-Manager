@@ -22,7 +22,12 @@ from ..utils.constants import SUPPORTED_MEDIA_EXTENSIONS
 
 logger = logging.getLogger(__name__)
 
-CURRENT_NAMING_VERSION = 3  # Increment this when naming conventions change
+# Version 4 is marker-only: legacy local example media keeps working through
+# the index fallback and receives an explicit ``localFile`` binding lazily when
+# its metadata is next refreshed or its examples are downloaded. Never add a
+# startup-wide sidecar scan/rewrite here: large libraries on slow storage can
+# take hours and saturate the drive.
+CURRENT_NAMING_VERSION = 4  # Increment this when naming conventions change
 
 # Example files worth inspecting during the dimension repair.
 _REPAIRABLE_EXTENSIONS = frozenset(
@@ -132,8 +137,35 @@ class ExampleImagesMigration:
             )
 
     @staticmethod
+    def _write_naming_version(library_path: str, version: int) -> None:
+        """Persist the naming version without touching model sidecars."""
+        progress_file = os.path.join(library_path, '.download_progress.json')
+        try:
+            progress_data = {}
+            if os.path.exists(progress_file):
+                with open(progress_file, 'r', encoding='utf-8') as f:
+                    loaded = json.load(f)
+                    if isinstance(loaded, dict):
+                        progress_data = loaded
+
+            progress_data['naming_version'] = version
+
+            with open(progress_file, 'w', encoding='utf-8') as f:
+                json.dump(progress_data, f, indent=2)
+
+            logger.info(f"Example images naming migration to v{version} completed")
+        except Exception as e:
+            logger.error(f"Failed to update version in progress file: {e}")
+
+    @staticmethod
     async def check_and_run_migrations():
-        """Check if migrations are needed and run them in background"""
+        """Advance example image naming versions.
+
+        Only the legacy v1-v3 naming migrations (which are gated for libraries
+        older than v3) run in the background. v4 is a marker-only transition to
+        lazy ``localFile`` binding: it never scans model folders or rewrites
+        sidecars at startup.
+        """
         root = settings.get('example_images_path')
         if not root or not os.path.exists(root):
             logger.debug("No example images path configured or path doesn't exist, skipping migrations")
@@ -157,17 +189,33 @@ class ExampleImagesMigration:
                 except Exception as e:
                     logger.error(f"Failed to load progress file for migration check: {e}")
 
-            if current_version < CURRENT_NAMING_VERSION:
+            if current_version >= CURRENT_NAMING_VERSION:
+                continue
+
+            if current_version == 3 and CURRENT_NAMING_VERSION == 4:
+                # v4 deliberately performs no library-wide backfill. Mark the
+                # policy transition so subsequent starts stay off this path.
                 logger.info(
-                    "Starting example images naming migration from v%s to v%s for library '%s'",
-                    current_version,
-                    CURRENT_NAMING_VERSION,
+                    "Advancing example image library '%s' to v%s without a "
+                    "backfill; localFile bindings are written lazily",
                     library_name,
+                    CURRENT_NAMING_VERSION,
                 )
-                asyncio.create_task(
-                    ExampleImagesMigration.run_migrations(library_path, current_version, CURRENT_NAMING_VERSION)
+                ExampleImagesMigration._write_naming_version(
+                    library_path, CURRENT_NAMING_VERSION
                 )
-    
+                continue
+
+            logger.info(
+                "Starting example images naming migration from v%s to v%s for library '%s'",
+                current_version,
+                CURRENT_NAMING_VERSION,
+                library_name,
+            )
+            asyncio.create_task(
+                ExampleImagesMigration.run_migrations(library_path, current_version, CURRENT_NAMING_VERSION)
+            )
+
     @staticmethod
     async def run_migrations(example_images_path, from_version, to_version):
         """Run necessary migrations based on version difference"""
@@ -190,24 +238,10 @@ class ExampleImagesMigration:
             
             if from_version < 3 and to_version >= 3:
                 await ExampleImagesMigration._migrate_to_v3(example_images_path, model_folders)
-            
-            # Update version in progress file
-            progress_file = os.path.join(example_images_path, '.download_progress.json')
-            try:
-                progress_data = {}
-                if os.path.exists(progress_file):
-                    with open(progress_file, 'r', encoding='utf-8') as f:
-                        progress_data = json.load(f)
-                
-                progress_data['naming_version'] = to_version
-                
-                with open(progress_file, 'w', encoding='utf-8') as f:
-                    json.dump(progress_data, f, indent=2)
-                    
-                logger.info(f"Example images naming migration to v{to_version} completed")
-                
-            except Exception as e:
-                logger.error(f"Failed to update version in progress file: {e}")
+
+            # v4 has no bulk migration step. ``localFile`` bindings are added
+            # lazily when a model's metadata is next refreshed or downloaded.
+            ExampleImagesMigration._write_naming_version(example_images_path, to_version)
                 
         except Exception as e:
             logger.error(f"Error during migration: {e}", exc_info=True)

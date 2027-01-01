@@ -53,6 +53,11 @@ _GIT_REMOTE_URL = 'https://github.com/willmiao/ComfyUI-Lora-Manager.git'
 # those carry no user-facing information and are filtered out.
 _WEBUI_BUNDLE_COMMIT_RE = re.compile(r"^chore\(webui\):\s*rebuild static bundle\b", re.IGNORECASE)
 _NIGHTLY_CHANGELOG_LIMIT = 20
+# When a nightly checkout is already up to date, show the most recent main
+# commits instead of leaving the changelog card empty. Fetch extra commits so
+# filtered artifact-only rebuilds still leave a useful list.
+_NIGHTLY_RECENT_LIMIT = 8
+_NIGHTLY_RECENT_FETCH_SIZE = 20
 
 
 def _commit_subject(message: Any) -> str:
@@ -237,7 +242,12 @@ class UpdateRoutes:
 
     @staticmethod
     def _self_update_block_reason(plugin_root: str) -> str | None:
-        """Return an error message when in-app self-update must not touch this directory.
+        block = UpdateRoutes._self_update_block_info(plugin_root)
+        return block['message'] if block else None
+
+    @staticmethod
+    def _self_update_block_info(plugin_root: str) -> dict[str, Any] | None:
+        """Return structured block info when in-app self-update must not touch this directory.
 
         Normal end-user installs (clean main/master branch, detached release tag
         checkouts or non-git ZIP installs) return None and behave as before.
@@ -246,10 +256,11 @@ class UpdateRoutes:
         """
         env_flag = os.environ.get('LORA_MANAGER_DISABLE_SELF_UPDATE', '').strip().lower()
         if env_flag in ('1', 'true', 'yes', 'on'):
-            return (
+            message = (
                 "Self-update is disabled in this environment (LORA_MANAGER_DISABLE_SELF_UPDATE). "
                 "Please update through an installed release's in-app updater."
             )
+            return {'code': 'env', 'message': message}
 
         git_folder = os.path.join(plugin_root, '.git')
         if not os.path.exists(git_folder):
@@ -268,15 +279,17 @@ class UpdateRoutes:
             if not repo.head.is_detached:
                 branch_name = repo.active_branch.name
                 if branch_name not in ('main', 'master'):
-                    return (
+                    message = (
                         f"Self-update is disabled on development git branch '{branch_name}'. "
                         "Please update through an installed release's in-app updater."
                     )
+                    return {'code': 'branch', 'branch': branch_name, 'message': message}
             if repo.is_dirty(untracked_files=False):
-                return (
+                message = (
                     "Self-update is disabled because the plugin directory has uncommitted source changes. "
                     "Please update through an installed release's in-app updater."
                 )
+                return {'code': 'dirty', 'message': message}
         except Exception as exc:
             logger.warning("Self-update git guard failed to read repository state: %s", exc, exc_info=True)
             return None
@@ -297,8 +310,19 @@ class UpdateRoutes:
         Check for plugin updates by comparing local version with GitHub
         Returns update status and version information
         """
+        nightly = request.query.get('nightly', 'false').lower() == 'true'
+        local_context: dict[str, Any] = {}
         try:
-            nightly = request.query.get('nightly', 'false').lower() == 'true'
+            current_dir = os.path.dirname(os.path.abspath(__file__))
+            plugin_root = os.path.dirname(os.path.dirname(current_dir))
+            git_info = UpdateRoutes._get_git_info()
+            local_context = {
+                'current_version': UpdateRoutes._get_local_version(),
+                'git_info': git_info,
+                'has_git': os.path.exists(os.path.join(plugin_root, '.git')),
+                'self_update_block': UpdateRoutes._self_update_block_info(plugin_root),
+            }
+
             force = request.query.get('force', 'false').lower() == 'true'
             cache = request.app.setdefault(_UPDATE_CHECK_CACHE_KEY, {})
             lock = request.app.setdefault(_UPDATE_CHECK_LOCK_KEY, asyncio.Lock())
@@ -307,7 +331,7 @@ class UpdateRoutes:
                 entry = cache.get(nightly)
                 if entry is None or not _is_update_cache_fresh(entry, time.monotonic(), force):
                     try:
-                        local_hash = UpdateRoutes._get_git_info().get('short_hash', '')
+                        local_hash = git_info.get('short_hash', '')
                         remote = await UpdateRoutes._fetch_remote_update_info(nightly, local_hash)
                         entry = {
                             'checked_at': time.monotonic(),
@@ -323,10 +347,14 @@ class UpdateRoutes:
                     cache[nightly] = entry
             
             if not entry['success']:
-                return web.json_response({'success': False, 'error': entry['error']})
+                return web.json_response({
+                    **local_context,
+                    'success': False,
+                    'nightly': nightly,
+                    'error': entry['error'],
+                })
 
-            local_version = UpdateRoutes._get_local_version()
-            git_info = UpdateRoutes._get_git_info()
+            local_version = local_context['current_version']
             remote = entry['remote']
             remote_version = remote['remote_version']
             changelog = remote['changelog']
@@ -334,6 +362,7 @@ class UpdateRoutes:
             behind_by = remote['behind_by']
             commit_date = remote['commit_date']
             compare_ok = remote['compare_ok']
+            recent_commits = remote.get('recent_commits', [])
             
             # Compare versions
             if nightly:
@@ -354,11 +383,10 @@ class UpdateRoutes:
                     remote_version.replace('v', '')
                 )
             
-            current_dir = os.path.dirname(os.path.abspath(__file__))
-            plugin_root = os.path.dirname(os.path.dirname(current_dir))
-            has_git = os.path.exists(os.path.join(plugin_root, '.git'))
+            has_git = local_context['has_git']
 
             response_data = {
+                **local_context,
                 'success': True,
                 'current_version': local_version,
                 'latest_version': remote_version,
@@ -369,7 +397,8 @@ class UpdateRoutes:
                 'has_git': has_git,
                 'releases': releases,
                 'behind_by': behind_by,
-                'commit_date': commit_date
+                'commit_date': commit_date,
+                'recent_commits': recent_commits
             }
             
             return web.json_response(response_data)
@@ -377,13 +406,17 @@ class UpdateRoutes:
         except NETWORK_EXCEPTIONS as e:
             logger.warning("Network unavailable during update check: %s", e)
             return web.json_response({
+                **local_context,
                 'success': False,
+                'nightly': nightly,
                 'error': 'Network unavailable for update check'
             })
         except Exception as e:
             logger.error(f"Failed to check for updates: {e}", exc_info=True)
             return web.json_response({
+                **local_context,
                 'success': False,
+                'nightly': nightly,
                 'error': str(e)
             })
 
@@ -404,6 +437,12 @@ class UpdateRoutes:
                 raise nightly_result
             remote_version, changelog, behind_by, commit_date, compare_ok = nightly_result
             releases = [] if isinstance(releases_result, BaseException) else releases_result[2]
+            recent_commits: List[Dict[str, str]] = []
+            if compare_ok and behind_by == 0:
+                # The checkout already has every commit on main. Recent main
+                # history gives the user a "what's new" reference instead of
+                # an empty changelog card.
+                recent_commits = await UpdateRoutes._get_recent_main_commits()
         else:
             remote_version, changelog, releases = await UpdateRoutes._get_remote_version(
                 raise_on_error=True
@@ -411,6 +450,7 @@ class UpdateRoutes:
             behind_by = 0
             commit_date = ''
             compare_ok = False
+            recent_commits = []
 
         return {
             'remote_version': remote_version,
@@ -419,6 +459,7 @@ class UpdateRoutes:
             'behind_by': behind_by,
             'commit_date': commit_date,
             'compare_ok': compare_ok,
+            'recent_commits': recent_commits,
         }
         
     @staticmethod
@@ -467,11 +508,16 @@ class UpdateRoutes:
             current_dir = os.path.dirname(os.path.abspath(__file__))
             plugin_root = os.path.dirname(os.path.dirname(current_dir))
 
-            block_reason = UpdateRoutes._self_update_block_reason(plugin_root)
-            if block_reason:
-                logger.warning("Blocked in-app self-update for %s: %s", plugin_root, block_reason)
-                return web.json_response({'success': False, 'error': block_reason}, status=403)
+            block_info = UpdateRoutes._self_update_block_info(plugin_root)
+            if block_info:
+                logger.warning("Blocked in-app self-update for %s: %s", plugin_root, block_info['message'])
+                return web.json_response({
+                    'success': False,
+                    'error': block_info['message'],
+                    'self_update_block': block_info,
+                }, status=403)
 
+            previous_version = UpdateRoutes._installed_version_label()
             settings_path = ensure_settings_file(logger)
             settings_backup = None
             if os.path.exists(settings_path):
@@ -498,12 +544,13 @@ class UpdateRoutes:
                 return web.json_response({
                     'success': True,
                     'message': f'Successfully updated to {new_version}',
-                    'new_version': new_version
+                    'new_version': new_version,
+                    'previous_version': previous_version,
                 })
             else:
                 return web.json_response({
                     'success': False,
-                    'error': 'Failed to complete update'
+                    'error': new_version or 'Failed to complete update'
                 })
 
         except Exception as e:
@@ -536,11 +583,16 @@ class UpdateRoutes:
             current_dir = os.path.dirname(os.path.abspath(__file__))
             plugin_root = os.path.dirname(os.path.dirname(current_dir))
 
-            block_reason = UpdateRoutes._self_update_block_reason(plugin_root)
-            if block_reason:
-                logger.warning("Blocked in-app channel switch for %s: %s", plugin_root, block_reason)
-                return web.json_response({'success': False, 'error': block_reason}, status=403)
+            block_info = UpdateRoutes._self_update_block_info(plugin_root)
+            if block_info:
+                logger.warning("Blocked in-app channel switch for %s: %s", plugin_root, block_info['message'])
+                return web.json_response({
+                    'success': False,
+                    'error': block_info['message'],
+                    'self_update_block': block_info,
+                }, status=403)
 
+            previous_version = UpdateRoutes._installed_version_label()
             settings_path = ensure_settings_file(logger)
             settings_backup = None
             if os.path.exists(settings_path):
@@ -593,12 +645,13 @@ class UpdateRoutes:
                     'success': True,
                     'channel': channel,
                     'new_version': new_version,
+                    'previous_version': previous_version,
                     'message': f'Switched to {channel} channel'
                 })
             else:
                 return web.json_response({
                     'success': False,
-                    'error': f'Failed to switch to {channel} channel'
+                    'error': new_version or f'Failed to switch to {channel} channel'
                 })
 
         except Exception as e:
@@ -894,6 +947,63 @@ class UpdateRoutes:
             return "main", [], 0, "", False
 
     @staticmethod
+    async def _get_recent_main_commits() -> List[Dict[str, str]]:
+        """Return the latest user-facing commits on main, newest first.
+
+        Used by the up-to-date nightly view; failures are non-fatal because the
+        version/status comparison already succeeded.
+        """
+        repo_owner = "willmiao"
+        repo_name = "ComfyUI-Lora-Manager"
+        github_url = (
+            f"https://api.github.com/repos/{repo_owner}/{repo_name}/commits"
+            f"?sha=main&per_page={_NIGHTLY_RECENT_FETCH_SIZE}"
+        )
+
+        try:
+            downloader = await get_downloader()
+            success, data = await downloader.make_request(
+                'GET', github_url,
+                custom_headers={'Accept': 'application/vnd.github+json'}
+            )
+            if not success:
+                logger.warning("Failed to fetch recent GitHub commits: %s", data)
+                return []
+            if not isinstance(data, list):
+                return []
+
+            commits: List[Dict[str, str]] = []
+            for entry in data:
+                if not isinstance(entry, dict):
+                    continue
+                commit = entry.get('commit')
+                if not isinstance(commit, dict):
+                    continue
+                subject = _commit_subject(commit.get('message'))
+                if not subject or _is_webui_bundle_commit(subject):
+                    continue
+                short_hash = str(entry.get('sha', '') or '')[:7]
+                if not short_hash:
+                    continue
+                committer = commit.get('committer')
+                date_value = committer.get('date', '') if isinstance(committer, dict) else ''
+                commits.append({
+                    'hash': short_hash,
+                    'subject': subject,
+                    'date': _local_date_from_iso(date_value),
+                })
+                if len(commits) >= _NIGHTLY_RECENT_LIMIT:
+                    break
+            return commits
+
+        except NETWORK_EXCEPTIONS as e:
+            logger.warning("Unable to reach GitHub for recent commits: %s", e)
+            return []
+        except Exception as e:
+            logger.error(f"Error fetching recent GitHub commits: {e}", exc_info=True)
+            return []
+
+    @staticmethod
     def _compare_nightly_versions(local_git_info: Dict[str, str], remote_version: str) -> bool:
         """
         Compare local commit hash with remote main branch
@@ -924,7 +1034,7 @@ class UpdateRoutes:
             nightly: Whether to update to main branch or latest release
             
         Returns:
-            tuple: (success, new_version)
+            tuple: (success, new_version on success, error detail on failure)
         """
         try:
             import git
@@ -933,7 +1043,7 @@ class UpdateRoutes:
                 "GitPython is not available: the git executable was not found in PATH. "
                 "Install git or set $GIT_PYTHON_GIT_EXECUTABLE to the git binary path."
             )
-            return False, ""
+            return False, "GitPython is not available: git executable was not found."
 
         clean_excludes = _clean_excludes()
 
@@ -975,7 +1085,7 @@ class UpdateRoutes:
                 tags = sorted(repo.tags, key=lambda t: t.commit.committed_datetime, reverse=True)
                 if not tags:
                     logger.error("No tags found in repository")
-                    return False, ""
+                    return False, "No release tags found in the local Git repository."
                 
                 latest_tag = tags[0]
                 
@@ -989,11 +1099,27 @@ class UpdateRoutes:
             
         except git.exc.GitError as e:  # pyright: ignore[reportAttributeAccessIssue]
             logger.error(f"Git error during update: {e}")
-            return False, ""
+            return False, str(e).strip() or "Git update failed."
         except Exception as e:
             logger.error(f"Error during Git update: {e}")
-            return False, ""
+            return False, str(e).strip() or "Git update failed."
     
+    @staticmethod
+    def _installed_version_label() -> str:
+        """Describe the currently installed checkout for post-update recaps.
+
+        Nightly checkouts report ``main-<short sha>``; release/tag and ZIP
+        installs report the version recorded in pyproject.toml.
+        """
+        try:
+            git_info = UpdateRoutes._get_git_info()
+            short_hash = str(git_info.get('short_hash') or '')
+            if git_info.get('branch') == 'main' and short_hash not in ('', 'unknown', 'stable'):
+                return f"main-{short_hash}"
+        except Exception:
+            pass
+        return UpdateRoutes._get_local_version()
+
     @staticmethod
     def _get_local_version() -> str:
         """Get local plugin version from pyproject.toml"""

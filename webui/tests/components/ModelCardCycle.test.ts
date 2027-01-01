@@ -151,6 +151,27 @@ describe('ModelCard hover cycling & group versions link', () => {
     w2.unmount()
   })
 
+  it('marks legacy PyTorch checkpoints only with an icon-only badge last in the cover top row', () => {
+    for (const legacy_format of [true, false]) {
+      const w = mount(ModelCard, { props: { model: makeCardModel({ legacy_format, update_available: true }), settings: makeSettings() } })
+      const badge = w.find('[data-testid="card-legacy-badge"]')
+      expect(badge.exists()).toBe(legacy_format)
+      if (legacy_format) {
+        expect(badge.text()).toBe('')
+        expect(badge.find('svg').exists()).toBe(true)
+        expect(badge.attributes('role')).toBe('img')
+        expect(badge.attributes('aria-label')).toBe('Legacy format')
+        expect(badge.attributes('title')).toContain('Legacy format:')
+        expect(badge.attributes('title')).toContain('weights_only=True')
+        const topBadges = badge.element.closest('.lm-card-top-badges')
+        expect(topBadges).not.toBeNull()
+        expect(topBadges?.lastElementChild).toBe(badge.element)
+        expect(badge.element.closest('[data-testid="card-meta-row"]')).toBeNull()
+      }
+      w.unmount()
+    }
+  })
+
   it('renders "N versions" link in group_by_model mode and emits open-versions on click', async () => {
     const w = mount(ModelCard, {
       props: { model: makeCardModel({ version_count: 4 }), settings: makeSettings({ group_by_model: true }), groupByModel: true },
@@ -253,6 +274,46 @@ describe('ModelCard hover cycling & group versions link', () => {
     // Moving back onto bare cover inside the card re-arms the dwell timer.
     await cover.trigger('mouseover')
     vi.advanceTimersByTime(800)
+    await flushPromises()
+    expect(cover.classes()).toContain('is-cycling')
+    w.unmount()
+  })
+
+  it('cycles when events bubble from the full-cover open button while pausing on real controls', async () => {
+    const w = mount(ModelCard, {
+      props: { model: makeCardModel(), settings: makeSettings({ card_preview_cycle: true, card_preview_cycle_interval: 1 }) },
+    })
+    const cover = w.get('[data-testid="card-cover"]')
+    const cardOpen = w.get('[data-testid="card-open"]')
+
+    await cover.trigger('mouseenter', { clientX: 20, clientY: 20 })
+    // Real browser events on the cover hit the full-cover open button, not the wrapper.
+    await cardOpen.trigger('mouseover', { clientX: 20, clientY: 20 })
+    await cardOpen.trigger('pointermove', { clientX: 21, clientY: 20 })
+
+    vi.advanceTimersByTime(210)
+    await flushPromises()
+    expect(apiMock.fetchExampleImageFiles).toHaveBeenCalledTimes(1)
+    vi.advanceTimersByTime(500)
+    await flushPromises()
+    expect(cover.classes()).toContain('is-cycling')
+
+    // Sub-6px hand jitter on the open button must not disarm or stop an active cycle.
+    await cardOpen.trigger('pointermove', { clientX: 22, clientY: 21 })
+    vi.advanceTimersByTime(50)
+    expect(cover.classes()).toContain('is-cycling')
+
+    // Actual action buttons inside the cover still pause cycling.
+    await w.get('[data-testid="card-favorite"]').trigger('mouseover')
+    expect(cover.classes()).not.toContain('is-cycling')
+    vi.advanceTimersByTime(2000)
+    await flushPromises()
+    expect(cover.classes()).not.toContain('is-cycling')
+
+    // Returning from an action button onto the open button re-arms bare-cover dwell.
+    await cardOpen.trigger('mouseover', { clientX: 40, clientY: 40 })
+    await cardOpen.trigger('pointermove', { clientX: 41, clientY: 40 })
+    vi.advanceTimersByTime(710)
     await flushPromises()
     expect(cover.classes()).toContain('is-cycling')
     w.unmount()

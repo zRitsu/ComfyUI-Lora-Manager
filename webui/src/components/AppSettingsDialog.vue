@@ -45,12 +45,22 @@ import { fetchMetadataArchiveStatus, fetchOtherRootsBySubtype, fetchPriorityTagS
 import ModelRootsDialog from './settings/ModelRootsDialog.vue'
 import BrandIcon from './icons/BrandIcon.vue'
 import { copyText } from '@/lib/clipboard'
+import { switchWebuiUiMode } from '@/lib/uiModeSwitch'
 import { useUiStore } from '@/stores/ui'
 import { useAppUpdateStore } from '@/stores/appUpdate'
+import { useToastStore } from '@/stores/toasts'
 import ThemePresetPicker from '@/components/ThemePresetPicker.vue'
 import type { ThemeMode } from '@/runtime/theme'
 
 type SectionId = 'general' | 'interface' | 'library' | 'organization' | 'nodes' | 'about'
+
+interface LlmProviderProfile {
+  id: string
+  name: string
+  api_base: string
+  model_list_url: string
+  model_list_auth: boolean
+}
 type SwitchKey = 'show_quantization_on_card' | 'blur_mature_content' | 'show_only_sfw' | 'auto_download_example_images' | 'optimize_example_images' | 'unsorted_fallback_enabled' | 'autoplay_video_previews' | 'card_preview_cycle' | 'proxy_enabled' | 'backup_auto_enabled' | 'group_by_model' | 'use_new_license_icons' | 'include_trigger_words' | 'hide_early_access_updates' | 'hide_paid_updates' | 'price_tracking_enabled' | 'enable_civarchive_api' | 'enable_openmodeldb_api' | 'skip_previously_downloaded_model_versions' | 'use_portable_settings' | 'enable_other_models' | 'enable_workflows' | 'enable_wildcards'
 
 const props = defineProps<{ open: boolean }>()
@@ -58,6 +68,7 @@ const emit = defineEmits<{ close: [] }>()
 
 const ui = useUiStore()
 const appUpdate = useAppUpdateStore()
+const toastStore = useToastStore()
 const dialogEl = ref<HTMLElement | null>(null)
 const searchInputEl = ref<HTMLInputElement | null>(null)
 const discardCardEl = ref<HTMLElement | null>(null)
@@ -74,6 +85,7 @@ function resetAdvancedOpen(): void {
   for (const section of ADVANCED_SECTIONS) advancedOpen[section] = false
 }
 const saving = ref(false)
+const uiModeSwitching = ref(false)
 const saveError = ref('')
 const failedKeys = ref<string[]>([])
 const discardConfirmOpen = ref(false)
@@ -82,8 +94,18 @@ const searchOpen = ref(false)
 const highlightedField = ref('')
 const appVersion = ref('')
 const modelOptions = ref<string[]>([])
+const profileFormOpen = ref(false)
+const profileError = ref('')
+const editingProfileId = ref('')
+const profileForm = reactive<LlmProviderProfile>({
+  id: '',
+  name: '',
+  api_base: '',
+  model_list_url: '',
+  model_list_auth: false,
+})
 const comfyFeedback = ref<{ text: string; ok: boolean } | null>(null)
-const pendingAfterClose = ref<'none' | 'organizer'>('none')
+const pendingAfterClose = ref<'none' | 'organizer' | 'switch-legacy'>('none')
 const showCivitai = ref(false)
 const showHf = ref(false)
 const showLlmKey = ref(false)
@@ -97,11 +119,56 @@ const AI_PROVIDERS: { id: string; defaultBase: string }[] = [
   { id: 'deepseek', defaultBase: 'https://api.deepseek.com/v1' },
   { id: 'groq', defaultBase: 'https://api.groq.com/openai/v1' },
   { id: 'openrouter', defaultBase: 'https://openrouter.ai/api/v1' },
-  { id: 'trustedrouter', defaultBase: 'https://api.trustedrouter.com/v1' },
   { id: 'google', defaultBase: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   { id: 'opencode-go', defaultBase: 'https://opencode.ai/zen/go/v1' },
   { id: 'custom', defaultBase: '' },
 ]
+
+function normalizeProfileRows(raw: unknown): LlmProviderProfile[] {
+  if (!Array.isArray(raw)) return []
+  const out: LlmProviderProfile[] = []
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue
+    const rec = item as Record<string, unknown>
+    const id = String(rec.id || '').trim()
+    const name = String(rec.name || '').trim()
+    const apiBase = String(rec.api_base || '').trim()
+    if (!id || !name || !apiBase) continue
+    out.push({
+      id,
+      name,
+      api_base: apiBase,
+      model_list_url: String(rec.model_list_url || '').trim(),
+      model_list_auth: Boolean(rec.model_list_auth),
+    })
+  }
+  return out
+}
+
+const llmProfiles = computed(() => normalizeProfileRows((ui.settings as Record<string, unknown>).llm_provider_profiles))
+
+const llmProviderOptions = computed(() => {
+  const builtins = AI_PROVIDERS
+    .filter((p) => p.id !== 'custom')
+    .map((p) => ({
+      id: p.id,
+      label: t(`settings.aiProvider.providerOptions.${p.id}`, {}),
+      defaultBase: p.defaultBase,
+    }))
+  const profiles = llmProfiles.value.map((p) => ({
+    id: `profile:${p.id}`,
+    label: p.name,
+    defaultBase: p.api_base,
+  }))
+  const custom = AI_PROVIDERS
+    .filter((p) => p.id === 'custom')
+    .map((p) => ({
+      id: p.id,
+      label: t(`settings.aiProvider.providerOptions.${p.id}`, {}),
+      defaultBase: p.defaultBase,
+    }))
+  return [...builtins, ...profiles, ...custom]
+})
 
 const FIELD_HELP_KEYS: Record<string, string> = {
   display_density: 'settings.layoutSettings.displayDensityHelp',
@@ -137,6 +204,7 @@ const FIELD_HELP_KEYS: Record<string, string> = {
   aria2c_path: 'settings.aria2cPath.help',
   backup_auto_enabled: 'settings.backup.autoEnabledHelp',
   backup_retention_count: 'settings.backup.retentionHelp',
+  backup_path: 'settings.backup.folderHelp',
   sidecar_storage_mode: 'settings.sidecarStorage.modeHelp',
   sidecar_storage_path: 'settings.sidecarStorage.pathHelp',
   recipes_path: 'settings.folderSettings.recipesPathHelp',
@@ -199,6 +267,7 @@ const NON_SECRET_FIELDS = [
   'proxy_username',
   'backup_auto_enabled',
   'backup_retention_count',
+  'backup_path',
   'model_name_display',
   'card_preview_cycle_interval',
   'group_by_model',
@@ -270,6 +339,7 @@ const NEW_SCALAR_DEFAULTS: Record<string, string | boolean> = {
   enable_wildcards: false,
   wildcard_path: '',
   recipes_path: '',
+  backup_path: '',
 }
 
 interface SelectOpt { value: string; label: string }
@@ -385,6 +455,7 @@ const ADVANCED_FIELD_IDS = new Set<string>([
   'llm_model',
   'llm_api_base',
   'llm_api_key',
+  'llm_provider_profiles',
   'download_backend',
   'aria2c_path',
   'proxy_enabled',
@@ -395,6 +466,7 @@ const ADVANCED_FIELD_IDS = new Set<string>([
   'proxy_password',
   'backup_auto_enabled',
   'backup_retention_count',
+  'backup_path',
   'show_only_sfw',
   'mature_blur_level',
   'lora_syntax_format',
@@ -552,7 +624,9 @@ const fieldIndex = computed<IndexedField[]>(() => {
   { fieldId: 'llm_model', section: 'general', label: t('settings.aiProvider.model', {}) },
   { fieldId: 'llm_api_base', section: 'general', label: t('settings.aiProvider.apiBase', {}) },
   { fieldId: 'llm_api_key', section: 'general', label: t('settings.aiProvider.apiKey', {}) },
+  { fieldId: 'llm_provider_profiles', section: 'general', label: t('settings.aiProvider.profiles.title', {}) },
   { fieldId: 'theme_mode', section: 'interface', label: t('header.theme.appearance', {}) },
+  { fieldId: 'webui_ui_mode', section: 'general', label: t('webui.settings.uiModeNext', {}) },
   { fieldId: 'display_density', section: 'interface', label: t('settings.layoutSettings.displayDensity', {}) },
   { fieldId: 'autoplay_video_previews', section: 'interface', label: t('settings.videoSettings.autoplayVideoPreviews', {}) },
   { fieldId: 'card_preview_cycle', section: 'interface', label: t('settings.cardPreview.cycleOnHover', {}) },
@@ -579,6 +653,7 @@ const fieldIndex = computed<IndexedField[]>(() => {
   { fieldId: 'proxy_password', section: 'general', label: t('settings.proxySettings.proxyPassword', {}) },
   { fieldId: 'backup_auto_enabled', section: 'general', label: t('settings.backup.autoEnabled', {}) },
   { fieldId: 'backup_retention_count', section: 'general', label: t('settings.backup.retention', {}) },
+  { fieldId: 'backup_path', section: 'general', label: t('settings.backup.folder', {}) },
   { fieldId: 's2w_node_classes', section: 'nodes', label: t('settings.sendToWorkflowExclusions.nodeClasses.label', {}) },
   { fieldId: 's2w_title_patterns', section: 'nodes', label: t('settings.sendToWorkflowExclusions.titlePatterns.label', {}) },
   { fieldId: 'model_name_display', section: 'interface', label: t('settings.layoutSettings.modelNameDisplay', {}) },
@@ -660,6 +735,7 @@ const themeModes: { id: ThemeMode; labelKey: string; icon: Component }[] = [
 ]
 
 function syncDraft(): void {
+  closeProfileForm()
   const s = ui.settings
   draft.language = normalizeLocale(String(s.language || 'en'))
   draft.llm_provider = String(s.llm_provider || 'openai')
@@ -837,10 +913,37 @@ function requestClose(): void {
   emit('close')
 }
 
+async function switchToClassicUi(): Promise<void> {
+  if (uiModeSwitching.value || saving.value) return
+  uiModeSwitching.value = true
+  try {
+    await switchWebuiUiMode('legacy')
+  } catch (error) {
+    uiModeSwitching.value = false
+    const message = (error as Error)?.message || String(error)
+    toastStore.error(t('toast.settings.settingSaveFailed', { message }))
+  }
+}
+
+function onSwitchToClassicUi(): void {
+  if (uiModeSwitching.value || saving.value) return
+  if (isDirty.value) {
+    pendingAfterClose.value = 'switch-legacy'
+    discardConfirmOpen.value = true
+    void nextTick(() => discardCancelEl.value?.focus())
+    return
+  }
+  void switchToClassicUi()
+}
+
 function discardChanges(): void {
   const nextAction = pendingAfterClose.value
   pendingAfterClose.value = 'none'
   discardConfirmOpen.value = false
+  if (nextAction === 'switch-legacy') {
+    void switchToClassicUi()
+    return
+  }
   syncDraft()
   emit('close')
   if (nextAction === 'organizer') void nextTick(() => ui.openFilenameOrganizer())
@@ -1889,8 +1992,108 @@ async function copyEnvironmentInfo(): Promise<void> {
   }
 }
 
+function isValidHttpUrl(value: string): boolean {
+  try {
+    const url = new URL(value)
+    return url.protocol === 'http:' || url.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+function newProfileId(name: string): string {
+  const slug = name.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40).replace(/-+$/g, '')
+  const base = slug || 'provider'
+  const existing = new Set(llmProfiles.value.map((p) => p.id))
+  if (editingProfileId.value) existing.delete(editingProfileId.value)
+  let candidate = base
+  let suffix = 2
+  while (existing.has(candidate)) {
+    candidate = `${base.slice(0, 36)}-${suffix}`
+    suffix += 1
+  }
+  return candidate
+}
+
+function openProfileForm(profile?: LlmProviderProfile): void {
+  editingProfileId.value = profile ? profile.id : ''
+  profileForm.id = profile ? profile.id : ''
+  profileForm.name = profile ? profile.name : ''
+  profileForm.api_base = profile ? profile.api_base : ''
+  profileForm.model_list_url = profile ? profile.model_list_url : ''
+  profileForm.model_list_auth = profile ? profile.model_list_auth : false
+  profileError.value = ''
+  profileFormOpen.value = true
+}
+
+function closeProfileForm(): void {
+  profileFormOpen.value = false
+  profileError.value = ''
+  editingProfileId.value = ''
+}
+
+async function saveProfiles(next: LlmProviderProfile[], extra: Record<string, unknown> = {}): Promise<boolean> {
+  const patch: Record<string, unknown> = { llm_provider_profiles: next, ...extra }
+  try {
+    await saveAppSettings(patch)
+  } catch (e) {
+    profileError.value = (e as Error)?.message || t('webui.settings.saveFailed', {})
+    return false
+  }
+  ui.setSettings({ ...ui.settings, ...patch })
+  return true
+}
+
+async function saveProfile(): Promise<void> {
+  const name = profileForm.name.trim()
+  const apiBase = profileForm.api_base.trim().replace(/\/+$/, '')
+  const modelListUrl = profileForm.model_list_url.trim()
+  if (!name || !isValidHttpUrl(apiBase)) {
+    profileError.value = t('settings.aiProvider.profiles.invalid', {})
+    return
+  }
+  if (modelListUrl && !isValidHttpUrl(modelListUrl)) {
+    profileError.value = t('settings.aiProvider.profiles.invalidModelListUrl', {})
+    return
+  }
+  const previous = editingProfileId.value
+    ? llmProfiles.value.find((p) => p.id === editingProfileId.value)
+    : undefined
+  const entry: LlmProviderProfile = {
+    id: editingProfileId.value || newProfileId(name),
+    name,
+    api_base: apiBase,
+    model_list_url: modelListUrl,
+    model_list_auth: profileForm.model_list_auth,
+  }
+  const next = llmProfiles.value.map((p) => ({ ...p }))
+  const index = next.findIndex((p) => p.id === editingProfileId.value)
+  if (index >= 0) next[index] = entry
+  else next.push(entry)
+  if (!(await saveProfiles(next))) return
+  const providerId = `profile:${entry.id}`
+  if (previous && draft.llm_provider === providerId && draft.llm_api_base === previous.api_base) {
+    draft.llm_api_base = entry.api_base
+  }
+  closeProfileForm()
+}
+
+async function deleteProfile(profileId: string): Promise<void> {
+  const next = llmProfiles.value.filter((p) => p.id !== profileId).map((p) => ({ ...p }))
+  const providerId = `profile:${profileId}`
+  const wasSavedProvider = String(ui.settings.llm_provider || '') === providerId
+  const extra = wasSavedProvider ? { llm_provider: 'custom' } : {}
+  if (!(await saveProfiles(next, extra))) return
+  if (editingProfileId.value === profileId) closeProfileForm()
+  if (draft.llm_provider === providerId) {
+    draft.llm_provider = 'custom'
+    modelOptions.value = []
+    void loadModelsForProvider()
+  }
+}
+
 function onProviderChange(): void {
-  const p = AI_PROVIDERS.find((item) => item.id === draft.llm_provider)
+  const p = llmProviderOptions.value.find((item) => item.id === draft.llm_provider)
   draft.llm_api_base = p ? p.defaultBase : ''
   modelOptions.value = []
   void loadModelsForProvider()
@@ -2076,9 +2279,9 @@ onBeforeUnmount(() => {
           <!-- Left sidebar: nav + bottom version/update and config folder row -->
           <aside class="flex shrink-0 flex-col border-b border-line bg-[var(--lm-rail)] min-[960px]:w-[224px] min-[960px]:border-b-0 min-[960px]:border-r" data-testid="settings-sidebar">
             <nav
-              aria-label="Settings sections"
+              :aria-label="t('webui.settings.sectionsAria', {})"
               data-testid="settings-nav"
-              class="flex min-w-0 flex-1 flex-row gap-1 overflow-x-auto p-2.5 min-[960px]:flex-col min-[960px]:overflow-x-visible min-[960px]:p-3.5"
+              class="flex min-w-0 flex-1 flex-row flex-wrap gap-1 p-2.5 min-[960px]:flex-col min-[960px]:flex-nowrap min-[960px]:p-3.5"
             >
               <button
                   v-for="sec in navSections"
@@ -2104,10 +2307,10 @@ onBeforeUnmount(() => {
                   type="button"
                   class="flex min-h-[32px] min-w-0 flex-1 items-center justify-between gap-2 rounded-[8px] border border-line bg-surface px-2.5 text-left font-mono lm-t-label text-ink-soft transition-colors hover:bg-hover hover:text-ink"
                   :title="t('update.title', {})"
-                  :aria-label="t('update.title', {})"
                   data-testid="settings-rail-updates"
                   @click="appUpdate.openDialog()"
                 >
+                  <span class="sr-only">{{ t('update.title', {}) }}</span>
                   <span v-if="shortAppVersion" data-testid="settings-rail-version">{{ shortAppVersion }}</span>
                   <span v-else class="font-sans">LoRA Manager</span>
                   <RefreshCw :size="12" :stroke-width="2" class="shrink-0 text-subtle" aria-hidden="true" />
@@ -2155,6 +2358,37 @@ onBeforeUnmount(() => {
                     </select>
                     <ChevronDown :size="14" :stroke-width="1.8" class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-subtle" aria-hidden="true" />
                   </div>
+                </div>
+              </div>
+
+              <div
+                id="settings-field-webui_ui_mode"
+                tabindex="-1"
+                class="mb-3 rounded-[14px] border border-line bg-surface outline-none"
+                :class="fieldRingClass('webui_ui_mode')"
+                data-testid="settings-ui-mode-card"
+              >
+                <div class="flex min-h-[52px] items-center justify-between gap-4 px-[18px] py-2.5">
+                  <div class="flex flex-wrap items-center gap-1.5" :title="t('settings.webuiUiMode.help', {})">
+                    <span class="lm-t-base font-medium text-ink">{{ t('webui.settings.uiModeNext', {}) }}</span>
+                    <span class="inline-flex items-center rounded-[4px] bg-accent-soft px-1.5 py-0.5 lm-t-micro font-semibold leading-none text-accent">
+                      {{ t('webui.settings.uiModeBeta', {}) }}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    :aria-checked="'true'"
+                    :aria-label="t('webui.settings.uiModeNext', {})"
+                    :title="t('settings.webuiUiMode.help', {})"
+                    :aria-busy="uiModeSwitching ? 'true' : 'false'"
+                    :disabled="uiModeSwitching || saving"
+                    class="relative h-[22px] w-[38px] shrink-0 rounded-full border border-accent bg-accent transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-60"
+                    data-testid="settings-ui-mode-switch"
+                    @click="onSwitchToClassicUi"
+                  >
+                    <span class="absolute left-[2px] top-[2px] size-4 translate-x-4 rounded-full bg-accent-ink shadow-sm transition-transform duration-150" />
+                  </button>
                 </div>
               </div>
 
@@ -2247,7 +2481,7 @@ onBeforeUnmount(() => {
                       :class="[inputCls, fieldRingClass('llm_provider')]"
                       @change="onProviderChange"
                     >
-                      <option v-for="p in AI_PROVIDERS" :key="p.id" :value="p.id">{{ t(`settings.aiProvider.providerOptions.${p.id}`, {}) }}</option>
+                      <option v-for="p in llmProviderOptions" :key="p.id" :value="p.id">{{ p.label }}</option>
                     </select>
                     <ChevronDown :size="14" :stroke-width="1.8" class="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-subtle" aria-hidden="true" />
                   </div>
@@ -2317,6 +2551,56 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
               </div>
+
+              <!-- Saved provider presets: user-defined OpenAI-compatible endpoints -->
+              <div class="mb-3 overflow-hidden rounded-[14px] border border-line bg-surface" data-testid="settings-card-llm-profiles">
+                <div class="flex flex-wrap items-center justify-between gap-2 border-b border-line px-[18px] py-2">
+                  <span class="lm-t-base font-semibold text-ink-soft" :title="t('settings.aiProvider.profiles.help', {})">{{ t('settings.aiProvider.profiles.title', {}) }}</span>
+                  <button type="button" class="h-8 rounded-lg border border-line-strong bg-surface px-3 lm-t-label font-medium text-ink hover:bg-hover" data-testid="settings-llm-profile-add" @click="openProfileForm()">+ {{ t('settings.aiProvider.profiles.add', {}) }}</button>
+                </div>
+                <div id="settings-field-llm_provider_profiles" tabindex="-1" :class="fieldRingClass('llm_provider_profiles')" class="outline-none">
+                  <div v-if="!llmProfiles.length" class="px-[18px] py-3 lm-t-label text-subtle">{{ t('settings.aiProvider.profiles.empty', {}) }}</div>
+                  <div v-for="profile in llmProfiles" :key="profile.id" class="flex flex-wrap items-center gap-2.5 border-b border-line px-[18px] py-2" :data-testid="`settings-llm-profile-row-${profile.id}`">
+                    <div class="min-w-0 flex-1">
+                      <div class="lm-t-base font-medium text-ink">{{ profile.name }}</div>
+                      <div class="truncate font-mono lm-t-label text-subtle">{{ profile.api_base }}</div>
+                    </div>
+                    <button type="button" class="h-8 rounded-lg border border-line-strong bg-surface px-2.5 lm-t-label font-medium text-ink hover:bg-hover" :data-testid="`settings-llm-profile-edit-${profile.id}`" @click="openProfileForm(profile)">{{ t('settings.aiProvider.profiles.edit', {}) }}</button>
+                    <button type="button" class="grid size-8 place-items-center rounded-lg border border-line text-subtle hover:border-danger/40 hover:text-danger" :aria-label="t('common.actions.delete', {})" :data-testid="`settings-llm-profile-delete-${profile.id}`" @click="deleteProfile(profile.id)">
+                      <X :size="14" :stroke-width="1.8" />
+                    </button>
+                  </div>
+                  <div v-if="profileFormOpen" class="border-b border-line px-[18px] py-3">
+                    <div class="flex flex-col gap-2.5">
+                      <label class="flex flex-wrap items-center gap-2.5">
+                        <span class="w-[196px] shrink-0 lm-t-label font-medium text-ink-soft max-[1199px]:w-[170px]">{{ t('settings.aiProvider.profiles.name', {}) }}</span>
+                        <input v-model="profileForm.name" type="text" autocomplete="off" :placeholder="t('settings.aiProvider.profiles.namePlaceholder', {})" class="min-w-[220px] flex-1" :class="inputCls" data-testid="settings-llm-profile-name" />
+                      </label>
+                      <label class="flex flex-wrap items-center gap-2.5">
+                        <span class="w-[196px] shrink-0 lm-t-label font-medium text-ink-soft max-[1199px]:w-[170px]">{{ t('settings.aiProvider.profiles.apiBase', {}) }}</span>
+                        <input v-model="profileForm.api_base" type="text" autocomplete="off" :placeholder="t('settings.aiProvider.profiles.apiBasePlaceholder', {})" class="min-w-[220px] flex-1" :class="[inputMonoCls]" data-testid="settings-llm-profile-api-base" />
+                      </label>
+                      <label class="flex flex-wrap items-center gap-2.5">
+                        <span class="w-[196px] shrink-0 lm-t-label font-medium text-ink-soft max-[1199px]:w-[170px]" :title="t('settings.aiProvider.profiles.modelListUrlHelp', {})">{{ t('settings.aiProvider.profiles.modelListUrl', {}) }}</span>
+                        <input v-model="profileForm.model_list_url" type="text" autocomplete="off" :placeholder="t('settings.aiProvider.profiles.modelListUrlPlaceholder', {})" class="min-w-[220px] flex-1" :class="[inputMonoCls]" data-testid="settings-llm-profile-model-list-url" />
+                      </label>
+                      <label class="flex items-center gap-2.5 lm-t-label text-ink-soft">
+                        <span class="w-[196px] shrink-0 max-[1199px]:w-[170px]"></span>
+                        <span class="flex items-center gap-2">
+                          <input v-model="profileForm.model_list_auth" type="checkbox" data-testid="settings-llm-profile-model-list-auth" />
+                          <span>{{ t('settings.aiProvider.profiles.modelListAuth', {}) }}</span>
+                        </span>
+                      </label>
+                    </div>
+                    <p v-if="profileError" role="alert" data-testid="settings-llm-profile-error" class="mt-2 lm-t-label text-danger">{{ profileError }}</p>
+                    <div class="mt-2.5 flex justify-end gap-2">
+                      <button type="button" class="h-8 rounded-lg border border-line-strong bg-surface px-3 lm-t-label font-medium text-ink hover:bg-hover" data-testid="settings-llm-profile-cancel" @click="closeProfileForm">{{ t('common.actions.cancel', {}) }}</button>
+                      <button type="button" class="h-8 rounded-lg border border-accent bg-accent px-3 lm-t-label font-medium text-accent-ink hover:opacity-90" data-testid="settings-llm-profile-save" @click="saveProfile">{{ t('settings.aiProvider.profiles.save', {}) }}</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
               <div class="mb-3 overflow-hidden rounded-[14px] border border-line bg-surface">
                 <div class="border-b border-line px-[18px] py-2 lm-t-base font-semibold text-ink-soft">{{ t('settings.sections.downloads', {}) }}</div>
                 <div class="flex min-h-[52px] flex-wrap items-center gap-[18px] border-b border-line px-[18px] py-1.5">
@@ -2471,6 +2755,10 @@ onBeforeUnmount(() => {
                   >
                     <span class="absolute left-[2px] top-[2px] size-4 rounded-full transition-transform duration-150" :class="draft.backup_auto_enabled ? 'translate-x-4 bg-accent-ink' : 'translate-x-0 bg-muted'" />
                   </button>
+                </div>
+                <div class="flex min-h-[52px] flex-wrap items-center gap-[18px] border-b border-line px-[18px] py-2">
+                  <label for="settings-field-backup_path" class="w-[196px] shrink-0 lm-t-base font-medium text-ink max-[1199px]:w-[170px]" :title="fieldHelp('backup_path')">{{ t('settings.backup.folder', {}) }}</label>
+                  <input id="settings-field-backup_path" v-model="draft.backup_path" type="text" autocomplete="off" :placeholder="t('settings.backup.folderPlaceholder', {})" data-testid="settings-field-backup_path" class="min-w-[200px] flex-1" :class="[inputMonoCls, fieldRingClass('backup_path')]" />
                 </div>
                 <div class="flex min-h-[52px] flex-wrap items-center gap-[18px] border-b border-line px-[18px] py-1.5">
                   <label for="settings-field-backup_retention_count" class="w-[196px] shrink-0 lm-t-base font-medium text-ink max-[1199px]:w-[170px]" :title="fieldHelp('backup_retention_count')">{{ t('settings.backup.retention', {}) }}</label>
@@ -3165,7 +3453,7 @@ onBeforeUnmount(() => {
                   <div v-for="(row, idx) in mappingRows" :key="idx" class="flex flex-wrap items-center gap-2.5 border-b border-line px-[18px] py-2">
                     <input v-model="row.from" type="text" list="settings-base-model-datalist" :placeholder="t('webui.settings.baseModelName', {})" class="w-[210px] flex-1 min-w-[140px]" :class="inputCls" :data-testid="`settings-mapping-from-${idx}`" />
                     <span class="text-muted">→</span>
-                    <input v-model="row.to" type="text" placeholder="Folder name" class="w-[180px] flex-1 min-w-[120px]" :class="inputMonoCls" :data-testid="`settings-mapping-to-${idx}`" />
+                    <input v-model="row.to" type="text" :placeholder="t('settings.directoryPicker.newFolderPlaceholder', {})" class="w-[180px] flex-1 min-w-[120px]" :class="inputMonoCls" :data-testid="`settings-mapping-to-${idx}`" />
                     <button type="button" class="grid size-8 place-items-center rounded-lg border border-line text-subtle hover:border-danger/40 hover:text-danger" :aria-label="t('settings.downloadRootRules.removeRule', {})" :data-testid="`settings-mapping-remove-${idx}`" @click="removeMappingRow(idx)">
                       <X :size="14" :stroke-width="1.8" />
                     </button>
@@ -3583,11 +3871,13 @@ onBeforeUnmount(() => {
             ref="discardCardEl"
             role="alertdialog"
             aria-modal="true"
-            :aria-label="t('webui.settings.discardTitle', {})"
+            :aria-label="pendingAfterClose === 'switch-legacy' ? t('settings.webuiUiMode.switchDiscardTitle', {}) : t('webui.settings.discardTitle', {})"
             data-testid="settings-discard-confirm"
             class="w-full max-w-[360px] rounded-[14px] border border-line-strong bg-[var(--lm-menu-bg)] p-5 shadow-[var(--lm-menu-shadow)]"
           >
-            <p class="lm-t-dialog font-semibold text-ink">{{ t('webui.settings.discardTitle', {}) }}</p>
+            <p class="lm-t-dialog font-semibold text-ink">
+              {{ pendingAfterClose === 'switch-legacy' ? t('settings.webuiUiMode.switchDiscardTitle', {}) : t('webui.settings.discardTitle', {}) }}
+            </p>
             <div class="mt-4 flex items-center justify-end gap-2.5">
               <button
                 ref="discardCancelEl"
@@ -3601,7 +3891,7 @@ onBeforeUnmount(() => {
                 class="h-[36px] rounded-[9px] bg-danger-solid px-3.5 lm-t-base font-semibold text-danger-solid-ink transition-opacity hover:opacity-90"
                 data-testid="settings-discard-accept"
                 @click="discardChanges"
-              >{{ t('webui.settings.discardConfirm', {}) }}</button>
+              >{{ pendingAfterClose === 'switch-legacy' ? t('settings.webuiUiMode.switchDiscardAccept', {}) : t('webui.settings.discardConfirm', {}) }}</button>
             </div>
           </div>
         </div>

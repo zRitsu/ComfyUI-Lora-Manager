@@ -16,7 +16,7 @@ Headless checks are allowed only under these rules:
 - Prefer a static harness or sandboxed instance over the instance the user is currently running.
 - Report what was verified and how (viewport, flow, screenshots, measured sizes) separately from what was inferred from source.
 
-## Studio Console SPA (`webui/`)
+## New UI SPA (`webui/`)
 
 The new web UI (`webui/src/`, Vue 3 + Vite) is served in production from the git-tracked build output `static/webui/`, resolved through `static/webui/manifest.json`, when the `lm_ui_mode=next` preference cookie selects it (or `DEFAULT_UI_MODE` is `next`). The backend reads `manifest.json` from disk per request and sends `Cache-Control: no-store` for the shell HTML, so a page refresh picks up a new build without restarting the backend (hard-refresh if an older shell page is open).
 
@@ -41,7 +41,7 @@ If a cross-layer issue needs a live server, use the sandboxed helpers in `script
 - Never kill a process you did not start. `start_server.py` tracks its own PIDs through a pidfile and refuses to touch unrelated processes on the port.
 - Abort after about 30 minutes or three consecutive tool failures. Report `BLOCKED` with the observed state instead of retrying blindly. Clean up the sandbox and server afterward.
 
-### Studio Console sandbox fast path
+### New UI sandbox fast path
 
 - Seed `<sandbox>/settings/settings.json` with `folder_paths` under `/tmp`, `"onboarding_completed": true` and `"initial_scan_completed": true`, then start a free port with `python scripts/e2e/start_server.py --port <port> --settings-path <sandbox>/settings --detach --wait --timeout 60`.
 - Drive the browser with root `playwright-core` (see `scripts/e2e/windows_spelling/verify.mjs`); do not hand-roll a CDP client for a normal screenshot check.
@@ -49,3 +49,15 @@ If a cross-layer issue needs a live server, use the sandboxed helpers in `script
 - Open dialogs through their `data-testid` hooks (for example `header-support-trigger`, then wait on `support-dialog`); on narrow viewports open `mobile-nav-trigger` first.
 - Cover only the matrix the change needs (primary locale + theme, plus one fallback if locale logic changed). Assert computed styles and `document.fonts` face status programmatically; open screenshots only where visual judgement is required.
 - After cleanup (verify the pidfile command line before killing, delete the sandbox and its server log), ensure the final source has been built once with `cd webui && npm run build` for local verification; leave generated `static/webui/` uncommitted for CI to publish on `main`.
+
+### Update dialog and recap check
+
+`scripts/e2e/verify_update_dialog.mjs` covers the update dialog end to end against a running sandbox server: nightly up-to-date recent commits, the release update recap, and the nightly update recap. It mocks the update check and perform-update endpoints, so no real update is applied, but it writes `language` and `update_channel` to the target server's settings. Point it at a sandbox instance only.
+
+```bash
+# with a sandbox server already running on <port>
+CHROME_PATH=/path/to/chrome node scripts/e2e/verify_update_dialog.mjs \
+  --url http://127.0.0.1:<port> --locale zh-CN --screenshots <out-dir>
+```
+
+Use `--theme dark` for the dark palette, `--headed` to watch it run, or `npm run test:e2e:update-dialog -- --url http://127.0.0.1:<port>`. It requires `playwright-core` from the repo root and a Chrome/Chromium binary (or installed Chrome).

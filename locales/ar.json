@@ -99,11 +99,11 @@
         "steps": {
             "fetch": {
                 "title": "جلب بيانات النماذج الوصفية",
-                "content": "انقر على الزر <strong>جلب</strong> لتنزيل البيانات الوصفية للنماذج وصور المعاينة من CivitAI."
+                "content": "انقر على الزر <strong>جلب</strong> لتنزيل البيانات الوصفية للنماذج وصور المعاينة من Civitai."
             },
             "download": {
                 "title": "تنزيل نماذج جديدة",
-                "content": "استخدم الزر <strong>تنزيل</strong> لتنزيل النماذج مباشرة من عناوين URL الخاصة بـ CivitAI."
+                "content": "استخدم الزر <strong>تنزيل</strong> لتنزيل النماذج مباشرة من عناوين URL الخاصة بـ Civitai."
             },
             "bulk": {
                 "title": "الإجراءات الجماعية",
@@ -148,8 +148,8 @@
             "addToFavorites": "إضافة إلى المفضلة",
             "moreActions": "[TODO: Translate] More actions",
             "removeFromFavorites": "إزالة من المفضلة",
-            "viewOnCivitai": "عرض على CivitAI",
-            "notAvailableFromCivitai": "غير متاح على CivitAI",
+            "viewOnCivitai": "عرض على Civitai",
+            "notAvailableFromCivitai": "غير متاح على Civitai",
             "viewOnHuggingFace": "عرض على Hugging Face",
             "viewOnSource": "عرض على {source}",
             "sendToWorkflow": "إرسال إلى ComfyUI (نقرة: إلحاق، Shift + نقرة: استبدال)",
@@ -186,7 +186,7 @@
         "exampleImages": {
             "checkError": "خطأ أثناء التحقق من صور الأمثلة",
             "missingHash": "معلومات قيمة التجزئة (Hash) للنموذج مفقودة.",
-            "noRemoteImagesAvailable": "لا تتوفر صور أمثلة عن بُعد لهذا النموذج على CivitAI"
+            "noRemoteImagesAvailable": "لا تتوفر صور أمثلة عن بُعد لهذا النموذج على Civitai"
         },
         "badges": {
             "update": "تحديث",
@@ -199,6 +199,8 @@
         "footer": {
             "versionCount": "عدد الإصدارات: {count}",
             "viewAllVersions": "عرض جميع الإصدارات المحلية",
+            "legacyFormat": "[TODO: Translate] Legacy format",
+            "legacyFormatHint": "[TODO: Translate] Legacy format: old non-zip PyTorch checkpoint. PyTorch 2.16 and newer refuse to load it with weights_only=True, which ComfyUI uses. Right-click to convert.",
             "quantManual": "مُعيَّن يدويًا — لن تغيّره عمليات إعادة الربط وإعادة الفحص",
             "quantResetAuto": "إعادة التعيين إلى تلقائي"
         }
@@ -308,7 +310,7 @@
             "sellModel": "بيع النموذج",
             "sellModelTooltip": "السماح ببيع النموذج نفسه أو نسخه المدمجة",
             "generationServices": "خدمات التوليد",
-            "generationServicesTooltip": "السماح بعرض النموذج عبر CivitAI أو خدمات توليد أخرى",
+            "generationServicesTooltip": "السماح بعرض النموذج عبر Civitai أو خدمات توليد أخرى",
             "createMerges": "إنشاء عمليات الدمج",
             "createMergesTooltip": "السماح بمشاركة النماذج الناتجة عن دمج هذا النموذج مع غيره",
             "mergeRelicense": "أذونات دمج مختلفة",
@@ -317,6 +319,7 @@
             "tagSearchPlaceholder": "بحث في الوسوم...",
             "noTagMatches": "لا توجد وسوم تطابق البحث الحالي.",
             "autoTags": "الوسوم التلقائية",
+            "noBaseModelsAvailable": "[TODO: Translate] No base models available.",
             "noBaseModelMatches": "لا توجد نماذج أساسية تطابق البحث الحالي.",
             "clearAll": "مسح جميع المرشحات",
             "any": "أي",
@@ -374,11 +377,13 @@
     },
     "settings": {
         "webuiUiMode": {
-            "help": "[TODO: Translate] Choose between the new UI (Beta) and the classic UI. Switching reloads the LoRA page."
+            "help": "[TODO: Translate] Reloads the page. Applies to this browser only.",
+            "switchDiscardTitle": "[TODO: Translate] Switch to Classic UI?",
+            "switchDiscardAccept": "[TODO: Translate] Discard and switch"
         },
-        "civitaiApiKey": "مفتاح CivitAI API",
-        "civitaiApiKeyPlaceholder": "أدخل مفتاح CivitAI API",
-        "civitaiApiKeyHelp": "يُستخدم للمصادقة عند تنزيل النماذج من CivitAI",
+        "civitaiApiKey": "مفتاح Civitai API",
+        "civitaiApiKeyPlaceholder": "أدخل مفتاح Civitai API",
+        "civitaiApiKeyHelp": "يُستخدم للمصادقة عند تنزيل النماذج من Civitai",
         "civitaiApiKeyConfigured": "مُعدّ",
         "civitaiApiKeyNotConfigured": "غير مُعدّ",
         "civitaiApiKeySet": "إعداد",
@@ -389,8 +394,8 @@
         "huggingfaceApiKeyNotConfigured": "غير مُعدّ",
         "huggingfaceApiKeySet": "إعداد",
         "civitaiHost": {
-            "label": "موقع CivitAI",
-            "help": "اختر موقع CivitAI الذي يُفتح عند استخدام روابط «عرض على CivitAI».",
+            "label": "موقع Civitai",
+            "help": "اختر موقع Civitai الذي يُفتح عند استخدام روابط «عرض على Civitai».",
             "options": {
                 "com": "civitai.com (SFW)",
                 "red": "civitai.red (بدون قيود)"
@@ -412,15 +417,15 @@
         "aria2HelpLink": "تعرّف على كيفية إعداد محرّك التنزيل aria2",
         "unknownBaseModelRouting": {
             "label": "توجيه النموذج الأساسي غير المعروف",
-            "help": "يحدد مكان حفظ تنزيلات Checkpoint عندما يبلّغ CivitAI عن نموذج أساسي ليس Checkpoint معروفًا (SD 1.x/2.x/3.x, SDXL, Pony, Illustrious, NoobAI) ولا نموذج Diffusion Model معروفًا. تظهر بنى Diffusion جديدة باستمرار، لذا فتوجيهها إلى نماذج Diffusion Model يكون صحيحًا عادةً.",
+            "help": "يحدد مكان حفظ تنزيلات Checkpoint عندما يبلّغ Civitai عن نموذج أساسي ليس Checkpoint معروفًا (SD 1.x/2.x/3.x, SDXL, Pony, Illustrious, NoobAI) ولا نموذج Diffusion Model معروفًا. تظهر بنى Diffusion جديدة باستمرار، لذا فتوجيهها إلى نماذج Diffusion Model يكون صحيحًا عادةً.",
             "options": {
                 "diffusionModel": "نماذج Diffusion Model",
                 "checkpoint": "ملفات Checkpoint"
             }
         },
         "civitaiHostBanner": {
-            "title": "تفضيل موقع CivitAI متاح",
-            "content": "يستخدم CivitAI الآن civitai.com للمحتوى الآمن (SFW)، و civitai.red للمحتوى غير المقيّد. يمكنك تغيير الموقع الذي يُفتح افتراضيًا من الإعدادات.",
+            "title": "تفضيل موقع Civitai متاح",
+            "content": "يستخدم Civitai الآن civitai.com للمحتوى الآمن (SFW)، و civitai.red للمحتوى غير المقيّد. يمكنك تغيير الموقع الذي يُفتح افتراضيًا من الإعدادات.",
             "openSettings": "فتح الإعدادات"
         },
         "openSettingsFileLocation": {
@@ -562,6 +567,9 @@
             "autoEnabledHelp": "إنشاء لقطة محلية مرة واحدة يوميًا، والاحتفاظ بأحدث اللقطات وفقًا لسياسة الاحتفاظ.",
             "retention": "عدد اللقطات المحتفظ بها",
             "retentionHelp": "عدد اللقطات التلقائية التي تُحفظ قبل حذف الأقدم منها.",
+            "folder": "[TODO: Translate] Backup folder",
+            "folderPlaceholder": "[TODO: Translate] Default (settings folder/backups)",
+            "folderHelp": "[TODO: Translate] Where backup snapshots are stored. Enter a folder path, or leave empty to use the default location next to settings.json. Existing snapshots stay in the old folder when you change this.",
             "management": "إدارة النسخ الاحتياطية",
             "managementHelp": "صدِّر حالة المستخدم الحالية، أو استعدها من أرشيف نسخة احتياطية.",
             "scopeHelp": "يتم نسخ الإعدادات وسجل التنزيلات وحالة تحديث النماذج احتياطيًا. لا تشمل ملفات النماذج ولا الذاكرات المؤقتة القابلة لإعادة البناء.",
@@ -643,7 +651,7 @@
         },
         "layoutSettings": {
             "groupByModel": "تجميع حسب النموذج",
-            "groupByModelHelp": "عند التفعيل، يُعرض أحدث إصدار من كل نموذج CivitAI في بطاقة واحدة فقط، وتُخفى الإصدارات الأقدم.",
+            "groupByModelHelp": "عند التفعيل، يُعرض أحدث إصدار من كل نموذج Civitai في بطاقة واحدة فقط، وتُخفى الإصدارات الأقدم.",
             "stickyControls": "إبقاء شريط الإجراءات ظاهرًا",
             "stickyControlsHelp": "عند التفعيل، يبقى شريط الإجراءات (التحديث، التنزيل، وغيرهما) مثبتًا في أعلى الصفحة أثناء التمرير، مع مسار التنقل.",
             "displayDensity": "كثافة العرض",
@@ -720,7 +728,7 @@
             "enableOtherModels": "إدارة النماذج الأخرى",
             "enableOtherModelsHelp": "عند الإيقاف، لا يتم فحص مجلدات النماذج الأخرى (VAE, Upscaler, Text Encoder, CLIP Vision, ControlNet)، وتبقى صفحة النماذج الأخرى معطّلة، ولا يمكن تنزيل هذه الأنواع من النماذج.",
             "enableWorkflows": "إدارة Workflow",
-            "enableWorkflowsHelp": "عند الإيقاف، لا يتم فحص مجلد مكتبة Workflow وتبقى صفحة Workflows معطّلة ولا يمكن ربط موارد Workflow من CivitAI أو تنزيلها.",
+            "enableWorkflowsHelp": "عند الإيقاف، لا يتم فحص مجلد مكتبة Workflow وتبقى صفحة Workflows معطّلة ولا يمكن ربط موارد Workflow من Civitai أو تنزيلها.",
             "enableWildcards": "إدارة موارد Wildcard",
             "enableWildcardsHelp": "عند الإيقاف، لا يتم فحص مجلد مكتبة Wildcard وتبقى صفحة Wildcards معطّلة. تستمر Wildcards اليدوية الموجودة والموارد المفعّلة في العمل.",
             "wildcardFolder": "مجلد مكتبة Wildcard",
@@ -844,7 +852,7 @@
         },
         "downloadPathTemplates": {
             "title": "قوالب مسار التنزيل",
-            "help": "اضبط بنى المجلدات لأنواع النماذج المختلفة عند التنزيل من CivitAI.",
+            "help": "اضبط بنى المجلدات لأنواع النماذج المختلفة عند التنزيل من Civitai.",
             "availablePlaceholders": "العناصر النائبة المتاحة:",
             "templateOptions": {
                 "flatStructure": "بنية مسطحة",
@@ -899,7 +907,7 @@
         "exampleImages": {
             "downloadLocation": "موقع التنزيل",
             "downloadLocationPlaceholder": "أدخل مسار المجلد لصور الأمثلة",
-            "downloadLocationHelp": "أدخل مسار المجلد الذي ستُحفظ فيه صور الأمثلة من CivitAI",
+            "downloadLocationHelp": "أدخل مسار المجلد الذي ستُحفظ فيه صور الأمثلة من Civitai",
             "autoDownload": "تنزيل صور الأمثلة تلقائيًا",
             "autoDownloadHelp": "تنزيل صور الأمثلة تلقائيًا للنماذج التي لا تملكها (يتطلب ضبط موقع التنزيل)",
             "openMode": "إجراء فتح صور الأمثلة",
@@ -939,7 +947,7 @@
             "help": "عند التفعيل، لن تظهر شارة \"تحديث متاح\" للنماذج التي تحتوي على تحديثات مدفوعة فقط."
         },
         "priceTracking": {
-            "help": "لا ينشر CivitAI أسعار التنزيل في واجهته البرمجية العامة، لذا تُقرأ من صفحة النموذج، بطلب إضافي واحد لكل نموذج مدفوع، ويُحدَّث وفق الفاصل الزمني أدناه. تُعرض الأسعار على الإصدارات التي لا تملكها بعد.",
+            "help": "لا ينشر Civitai أسعار التنزيل في واجهته البرمجية العامة، لذا تُقرأ من صفحة النموذج، بطلب إضافي واحد لكل نموذج مدفوع، ويُحدَّث وفق الفاصل الزمني أدناه. تُعرض الأسعار على الإصدارات التي لا تملكها بعد.",
             "enabled": "إظهار أسعار التنزيل للإصدارات المدفوعة",
             "enabledHelp": "يقرأ سعر التنزيل من صفحة النموذج، ليعرض الإصدارات المدفوعة وإصدارات الوصول المبكر تكلفتها، ومتى ينتهي الوصول المبكر",
             "refreshHours": "فاصل تحديث الأسعار (بالساعات)",
@@ -947,7 +955,7 @@
         },
         "licenseIcons": {
             "useNewStyle": "استخدام أيقونات الترخيص المحدّثة",
-            "useNewStyleHelp": "عرض أذونات الترخيص بمؤشرات ملونة (النمط الجديد) أو بأيقونات القيود فقط (النمط الكلاسيكي). وهذا يطابق التصميم الحالي لـ CivitAI."
+            "useNewStyleHelp": "عرض أذونات الترخيص بمؤشرات ملونة (النمط الجديد) أو بأيقونات القيود فقط (النمط الكلاسيكي). وهذا يطابق التصميم الحالي لـ Civitai."
         },
         "misc": {
             "includeTriggerWords": "تضمين كلمات التفعيل في صيغة LoRA",
@@ -961,7 +969,7 @@
         },
         "metadataArchive": {
             "enableArchiveDb": "تفعيل قاعدة أرشيف البيانات الوصفية",
-            "enableArchiveDbHelp": "استخدم قاعدة بيانات محلية للوصول إلى البيانات الوصفية للنماذج التي حُذفت من CivitAI.",
+            "enableArchiveDbHelp": "استخدم قاعدة بيانات محلية للوصول إلى البيانات الوصفية للنماذج التي حُذفت من Civitai.",
             "status": "الحالة",
             "statusAvailable": "متاحة",
             "statusUnavailable": "غير متاحة",
@@ -983,13 +991,13 @@
             "completed": "مكتمل",
             "downloadComplete": "اكتمل التنزيل بنجاح",
             "enableCivarchiveApi": "تفعيل واجهة CivArchive البرمجية كمزوّد للبيانات الوصفية",
-            "enableCivarchiveApiHelp": "عند التفعيل، تُستخدم واجهة CivArchive البرمجية كمصدر احتياطي للبيانات الوصفية (مثلًا للنماذج المحذوفة من CivitAI). أوقف التفعيل لتجنب حدود الاستخدام في CivArchive بالكامل.",
+            "enableCivarchiveApiHelp": "عند التفعيل، تُستخدم واجهة CivArchive البرمجية كمصدر احتياطي للبيانات الوصفية (مثلًا للنماذج المحذوفة من Civitai). أوقف التفعيل لتجنب حدود الاستخدام في CivArchive بالكامل.",
             "enableOpenmodeldbApi": "تفعيل OpenModelDB كمزوّد للبيانات الوصفية",
-            "enableOpenmodeldbApiHelp": "عند التفعيل، يُبحث عن البيانات الوصفية للمُكبِّرات أيضًا في فهرس OpenModelDB (openmodeldb.info) عندما لا يتوفر سجل في CivitAI. يُخزَّن الفهرس محليًا ويُحدَّث يوميًا.",
+            "enableOpenmodeldbApiHelp": "عند التفعيل، يُبحث عن البيانات الوصفية للمُكبِّرات أيضًا في فهرس OpenModelDB (openmodeldb.info) عندما لا يتوفر سجل في Civitai. يُخزَّن الفهرس محليًا ويُحدَّث يوميًا.",
             "providerOrder": "ترتيب المزوّدين الاحتياطيين للبيانات الوصفية",
-            "providerOrderHelp": "تُجرَّب واجهة CivitAI البرمجية دائمًا أولًا. اختر ترتيب بقية المزوّدين عند البحث عن البيانات الوصفية.",
-            "providerOrderCivitaiArchiveSqlite": "CivitAI → CivArchive → قاعدة الأرشيف",
-            "providerOrderCivitaiSqliteArchive": "CivitAI → قاعدة الأرشيف → CivArchive"
+            "providerOrderHelp": "تُجرَّب واجهة Civitai البرمجية دائمًا أولًا. اختر ترتيب بقية المزوّدين عند البحث عن البيانات الوصفية.",
+            "providerOrderCivitaiArchiveSqlite": "Civitai → CivArchive → قاعدة الأرشيف",
+            "providerOrderCivitaiSqliteArchive": "Civitai → قاعدة الأرشيف → CivArchive"
         },
         "sidecarStorage": {
             "mode": "وضع تخزين الملفات المرافقة",
@@ -1049,7 +1057,6 @@
                 "deepseek": "DeepSeek",
                 "groq": "Groq",
                 "openrouter": "OpenRouter",
-                "trustedrouter": "TrustedRouter",
                 "google": "Gemini",
                 "opencode-go": "OpenCode Go",
                 "custom": "مخصص (متوافق مع OpenAI)"
@@ -1065,7 +1072,25 @@
             "apiKeySet": "إعداد",
             "model": "النموذج",
             "modelHelp": "النموذج الذي سيُستخدم. اختره من القائمة المنسدلة (تُجلب من المزوّد) أو اكتب اسم نموذج مخصص.",
-            "modelPlaceholder": "اختر نموذجًا..."
+            "modelPlaceholder": "اختر نموذجًا...",
+            "profiles": {
+                "title": "[TODO: Translate] Custom provider presets",
+                "help": "[TODO: Translate] Save any OpenAI-compatible endpoint as a named provider preset. Saved presets appear in the Provider list and keep their own base URL and optional model list.",
+                "empty": "[TODO: Translate] No custom provider presets yet.",
+                "add": "[TODO: Translate] Add preset",
+                "edit": "[TODO: Translate] Edit",
+                "save": "[TODO: Translate] Save preset",
+                "name": "[TODO: Translate] Name",
+                "namePlaceholder": "[TODO: Translate] My gateway",
+                "apiBase": "[TODO: Translate] Base URL",
+                "apiBasePlaceholder": "[TODO: Translate] https://api.example.com/v1",
+                "modelListUrl": "[TODO: Translate] Model list URL (optional)",
+                "modelListUrlPlaceholder": "[TODO: Translate] https://api.example.com/v1/models",
+                "modelListUrlHelp": "[TODO: Translate] OpenAI-style /models endpoint used to suggest model names. Leave empty to type model names yourself.",
+                "modelListAuth": "[TODO: Translate] Send API key when loading the model list",
+                "invalid": "[TODO: Translate] Enter a name and a valid http(s) base URL.",
+                "invalidModelListUrl": "[TODO: Translate] The model list URL must start with http:// or https://."
+            }
         }
     },
     "loras": {
@@ -1111,7 +1136,7 @@
                 "rootModels": "النماذج: {count}"
             },
             "fetch": {
-                "title": "جلب البيانات الوصفية من CivitAI",
+                "title": "جلب البيانات الوصفية من Civitai",
                 "action": "جلب"
             },
             "download": {
@@ -1184,11 +1209,11 @@
             "enrichHfAgent": "إثراء البيانات الوصفية بالذكاء الاصطناعي"
         },
         "contextMenu": {
-            "refreshMetadata": "تحديث بيانات CivitAI",
+            "refreshMetadata": "تحديث بيانات Civitai",
             "checkUpdates": "التحقق من التحديثات",
             "editPrecision": "تعديل الدقة",
             "linkModel": "ربط النموذج",
-            "linkCivitai": "ربط بـ CivitAI",
+            "linkCivitai": "ربط بـ Civitai",
             "linkModelSource": "ربط بمصدر النموذج",
             "copySyntax": "نسخ صيغة LoRA",
             "copyFilename": "نسخ اسم ملف النموذج",
@@ -1202,6 +1227,7 @@
             "reprocessExamples": "إعادة معالجة الكل",
             "replacePreview": "استبدال المعاينة",
             "setContentRating": "تعيين تصنيف المحتوى",
+            "convertLegacy": "[TODO: Translate] Convert to safetensors",
             "moveToFolder": "نقل إلى مجلد",
             "rematchMetadata": "إعادة المطابقة مع النماذج المحلية",
             "reimportMetadata": "إعادة الاستيراد من المصدر",
@@ -1292,7 +1318,7 @@
             "inLibraryTooltip": "هذا النموذج موجود في مكتبتك المحلية",
             "notInLibraryTooltip": "هذا النموذج غير موجود في مكتبتك",
             "deletedTooltip": "تم حذف LoRA هذا من المصدر ولم يعد متاحاً للتنزيل",
-            "hashInvalidTooltip": "ربما تم تحديث النموذج: تعذّر حل قيمة تجزئة LoRA هذه على CivitAI",
+            "hashInvalidTooltip": "ربما تم تحديث النموذج: تعذّر حل قيمة تجزئة LoRA هذه على Civitai",
             "noLorasAssociated": "لا توجد نماذج LoRA مرتبطة بهذه الوصفة",
             "noLorasWhyToggle": "سبب عدم وجود نماذج LoRA",
             "noLorasImportMethod": "طريقة الاستيراد",
@@ -1309,7 +1335,7 @@
             },
             "noLorasReasons": {
                 "no_loras_used": "البيانات الوصفية للتوليد مكتملة ولا تشير إلى أي LoRA.",
-                "api_meta_no_lora_resources": "لم تُرجع واجهة برمجة التطبيقات للمصدر أي بيانات لموارد LoRA لهذه الصورة. قد تأتي نماذج LoRA المعروضة في صفحة CivitAI من بيانات داخلية لا تكشفها واجهة البرمجة العامة.",
+                "api_meta_no_lora_resources": "لم تُرجع واجهة برمجة التطبيقات للمصدر أي بيانات لموارد LoRA لهذه الصورة. قد تأتي نماذج LoRA المعروضة في صفحة Civitai من بيانات داخلية لا تكشفها واجهة البرمجة العامة.",
                 "api_meta_missing": "لم تُرجع واجهة برمجة التطبيقات للمصدر أي بيانات وصفية للتوليد لهذه الصورة.",
                 "no_embedded_metadata": "لا تحتوي الصورة على بيانات وصفية مضمّنة للتوليد، لذلك تعذّر استرجاع معلومات LoRA.",
                 "workflow_metadata_limited": "البيانات الوصفية المضمّنة في الصورة هي Workflow لـ ComfyUI. استخراج معلومات LoRA من Workflow محدود.",
@@ -1343,11 +1369,11 @@
             "undoReconnect": "تراجع",
             "undoReconnectTooltip": "استعادة الربط الذي كان لهذا الإدخال قبل إعادة الربط",
             "undoReconnectTooltipNamed": "استعادة الربط إلى {name} (الربط الذي كان قبل إعادة الربط)",
-            "viewOnCivitai": "عرض على CivitAI",
+            "viewOnCivitai": "عرض على Civitai",
             "openLoraDetails": "عرض {name} في مكتبة LoRA",
             "openCheckpointDetails": "عرض {name} في مكتبة النماذج",
             "checkpointDeletedTooltip": "حُذف Checkpoint هذا من المصدر ولم يعد متاحاً للتنزيل، أعد ربطه بنموذج محلي",
-            "checkpointHashInvalidTooltip": "ربما تم تحديث النموذج: تعذّر حل قيمة تجزئة Checkpoint هذا على CivitAI",
+            "checkpointHashInvalidTooltip": "ربما تم تحديث النموذج: تعذّر حل قيمة تجزئة Checkpoint هذا على Civitai",
             "reconnectCheckpoint": "إعادة الربط",
             "reconnectCheckpointTooltip": "إعادة الربط مع Checkpoint محلي",
             "checkpointReconnectInstructions": "أدخل اسم Checkpoint لإعادة الربط:",
@@ -1391,7 +1417,7 @@
                 "downloadingLoras": "جارٍ تنزيل نماذج LoRA...",
                 "savingRecipe": "جارٍ حفظ الوصفة...",
                 "startingDownload": "جارٍ بدء تنزيل LoRA {current}/{total}",
-                "deletedFromCivitai": "محذوف من CivitAI",
+                "deletedFromCivitai": "محذوف من Civitai",
                 "inLibrary": "في المكتبة",
                 "notInLibrary": "غير موجود في المكتبة",
                 "earlyAccessRequired": "يتطلب تنزيل LoRA هذه دفع رسوم الوصول المبكر.",
@@ -1565,7 +1591,7 @@
         "title": "نماذج أخرى",
         "disabled": {
             "title": "إدارة النماذج الأخرى معطّلة",
-            "description": "فعّلها لفحص النماذج الأخرى وإدارتها وتنزيلها من CivitAI: VAE / Upscaler / Text Encoder / CLIP Vision / ControlNet.",
+            "description": "فعّلها لفحص النماذج الأخرى وإدارتها وتنزيلها من Civitai: VAE / Upscaler / Text Encoder / CLIP Vision / ControlNet.",
             "enableButton": "تفعيل النماذج الأخرى",
             "hint": "يمكنك تغيير أنواع النماذج المُدارة لاحقًا من الإعدادات > المكتبة.",
             "enableFailed": "فشل تفعيل النماذج الأخرى",
@@ -1707,7 +1733,7 @@
             }
         },
         "relink": {
-            "success": "تمت إعادة ربط Workflow بـ CivitAI بنجاح",
+            "success": "تمت إعادة ربط Workflow بـ Civitai بنجاح",
             "civArchiveSuccess": "تمت إعادة ربط Workflow عبر CivitArchive بنجاح"
         },
         "sendToComfy": {
@@ -1733,7 +1759,7 @@
         },
         "disabled": {
             "title": "إدارة Workflows معطّلة",
-            "description": "فعّلها لفحص ملفات Workflow الخاصة بـ ComfyUI وإدارتها، والاحتفاظ ببيانات CivitAI الوصفية والمعاينات، وإرسالها إلى الرسم البياني الجاري في ComfyUI.",
+            "description": "فعّلها لفحص ملفات Workflow الخاصة بـ ComfyUI وإدارتها، والاحتفاظ ببيانات Civitai الوصفية والمعاينات، وإرسالها إلى الرسم البياني الجاري في ComfyUI.",
             "enableButton": "تفعيل Workflows",
             "hint": "يمكنك إيقاف الميزة لاحقًا من الإعدادات > المكتبة.",
             "enableFailed": "فشل تفعيل Workflows"
@@ -2063,7 +2089,7 @@
             "titleWithType": "تنزيل {type} من رابط",
             "civitaiUrl": "رابط النموذج (الروابط):",
             "placeholder": "https://civitai.com/models/...",
-            "urlHint": "أدخل رابط CivitAI أو CivArchive أو Hugging Face أو ModelScope واحدًا في كل سطر. يدعم عدة روابط للتنزيل الدفعي.",
+            "urlHint": "أدخل رابط Civitai أو CivArchive أو Hugging Face أو ModelScope واحدًا في كل سطر. يدعم عدة روابط للتنزيل الدفعي.",
             "selectHfFiles": "اختر الملف (الملفات) المراد تنزيلها من هذا المستودع:",
             "selectAll": "تحديد الكل",
             "fetchingRepoFiles": "جارٍ جلب ملفات المستودع...",
@@ -2108,7 +2134,7 @@
                 "noVersions": "لا توجد إصدارات متاحة لهذا النموذج",
                 "linkedFileNotFound": "الملف {fileId} غير موجود في إصدار النموذج المطلوب.",
                 "linkedFileNotWeightFile": "الملف {fileId} ليس ملف نموذج قابلًا للتنزيل.",
-                "mixedSources": "لا يمكن الجمع بين روابط CivitAI وروابط Hugging Face / ModelScope في الدفعة نفسها.",
+                "mixedSources": "لا يمكن الجمع بين روابط Civitai وروابط Hugging Face / ModelScope في الدفعة نفسها.",
                 "noModelFiles": "لم يتم العثور على ملفات نموذج في هذا المستودع."
             },
             "status": {
@@ -2296,7 +2322,7 @@
             "title": "صور الأمثلة المحلية",
             "message": "لم يتم العثور على صور أمثلة محلية لهذا النموذج. خيارات العرض:",
             "downloadOption": {
-                "title": "تنزيل من CivitAI",
+                "title": "تنزيل من Civitai",
                 "description": "احفظ الأمثلة البعيدة محليًا للاستخدام دون اتصال وعرض أسرع"
             },
             "importOption": {
@@ -2328,7 +2354,7 @@
             "confirmAction": "حفظ وربط"
         },
         "relinkCivitai": {
-            "title": "إعادة الربط بـ CivitAI",
+            "title": "إعادة الربط بـ Civitai",
             "warning": "تحذير:",
             "warningText": "هذه عملية قد تكون مدمّرة. ستقوم إعادة الربط بما يلي:",
             "warningList": {
@@ -2337,10 +2363,10 @@
                 "unintendedConsequences": "قد تكون لها عواقب غير مقصودة أخرى"
             },
             "proceedText": "تابع فقط إذا كنت متأكدًا من أن هذا ما تريده.",
-            "urlLabel": "رابط نموذج CivitAI:",
+            "urlLabel": "رابط نموذج Civitai:",
             "urlPlaceholder": "https://civitai.com/models/12345/model-name?modelVersionId=67890 أو https://civitai.red/models/12345/model-name?modelVersionId=67890",
             "helpText": {
-                "title": "الصق أي رابط لنموذج CivitAI أو CivArchive. التنسيقات المدعومة:",
+                "title": "الصق أي رابط لنموذج Civitai أو CivArchive. التنسيقات المدعومة:",
                 "format1": "https://civitai.com/models/12345",
                 "format2": "https://civitai.com/models/12345?modelVersionId=67890",
                 "format3": "https://civitai.com/models/12345/model-name?modelVersionId=67890",
@@ -2356,8 +2382,8 @@
                 "editBaseModel": "تعديل النموذج الأساسي",
                 "editVersionName": "تعديل اسم الإصدار",
                 "editPrecision": "تعديل الدقة",
-                "viewOnCivitai": "عرض على CivitAI",
-                "viewOnCivitaiText": "عرض على CivitAI",
+                "viewOnCivitai": "عرض على Civitai",
+                "viewOnCivitaiText": "عرض على Civitai",
                 "viewOnHuggingFace": "عرض على Hugging Face",
                 "viewOnHuggingFaceText": "عرض على Hugging Face",
                 "viewCreatorProfile": "عرض ملف المنشئ",
@@ -2550,7 +2576,7 @@
             },
             "license": {
                 "noImageSell": "عدم بيع المحتوى المُنشأ",
-                "noRentCivit": "عدم التوليد على CivitAI",
+                "noRentCivit": "عدم التوليد على Civitai",
                 "noRent": "عدم استخدام خدمات التوليد",
                 "noSell": "عدم بيع النماذج",
                 "creditRequired": "يلزم ذكر المنشئ",
@@ -2622,7 +2648,7 @@
                     "newer": "إصدار أحدث",
                     "newerTooltip": "هذا الإصدار أحدث من آخر إصدار محلي لديك",
                     "earlyAccess": "الوصول المبكر",
-                    "earlyAccessTooltip": "يتطلب هذا الإصدار حاليًا الوصول المبكر في CivitAI",
+                    "earlyAccessTooltip": "يتطلب هذا الإصدار حاليًا الوصول المبكر في Civitai",
                     "paid": "مدفوع",
                     "paidTooltip": "يتطلب هذا الإصدار الدفع للتنزيل",
                     "priceSaleTooltip": "في عرض خاص، والسعر المعتاد {list} Buzz",
@@ -2632,23 +2658,23 @@
                     "ignored": "متجاهَل",
                     "ignoredTooltip": "تم تعطيل إشعارات التحديث لهذا الإصدار",
                     "onSiteOnly": "داخل الموقع فقط",
-                    "onSiteOnlyTooltip": "هذا الإصدار متاح فقط للتوليد داخل موقع CivitAI",
+                    "onSiteOnlyTooltip": "هذا الإصدار متاح فقط للتوليد داخل موقع Civitai",
                     "earlyAccessTooltipUntil": "الوصول المبكر حتى {date}. يصبح مجانيًا للتنزيل بعد ذلك."
                 },
                 "actions": {
                     "download": "تنزيل",
                     "downloadTooltip": "تنزيل هذا الإصدار",
                     "downloadChooseFilesTooltip": "اختر الملفات المراد تنزيلها",
-                    "downloadEarlyAccessTooltip": "تنزيل هذا الإصدار للوصول المبكر من CivitAI",
-                    "downloadPaidTooltip": "تنزيل هذا الإصدار المدفوع من CivitAI",
-                    "downloadNotAllowedTooltip": "هذا الإصدار متاح فقط للتوليد داخل موقع CivitAI",
+                    "downloadEarlyAccessTooltip": "تنزيل هذا الإصدار للوصول المبكر من Civitai",
+                    "downloadPaidTooltip": "تنزيل هذا الإصدار المدفوع من Civitai",
+                    "downloadNotAllowedTooltip": "هذا الإصدار متاح فقط للتوليد داخل موقع Civitai",
                     "delete": "حذف",
                     "deleteTooltip": "حذف هذا الإصدار المحلي",
                     "ignore": "تجاهل",
                     "unignore": "إلغاء التجاهل",
                     "ignoreTooltip": "تجاهل إشعارات التحديث لهذا الإصدار",
                     "unignoreTooltip": "استئناف إشعارات التحديث لهذا الإصدار",
-                    "viewVersionOnCivitai": "عرض الإصدار على CivitAI",
+                    "viewVersionOnCivitai": "عرض الإصدار على Civitai",
                     "earlyAccessTooltip": "يتطلب شراء الوصول المبكر",
                     "resumeModelUpdates": "استئناف التحديثات لهذا النموذج",
                     "ignoreModelUpdates": "تجاهل التحديثات لهذا النموذج",
@@ -2669,7 +2695,7 @@
                 },
                 "empty": "لا يوجد سجل إصدارات لهذا النموذج حتى الآن.",
                 "error": "تعذّر تحميل الإصدارات.",
-                "missingModelId": "لا يحتوي هذا النموذج على معرّف نموذج CivitAI.",
+                "missingModelId": "لا يحتوي هذا النموذج على معرّف نموذج Civitai.",
                 "sourceGroupInfo": "هذه مجموعة نماذج من {source}. افتح المكتبة لعرض جميع الإصدارات في الشبكة.",
                 "confirm": {
                     "delete": "هل تريد حذف هذا الإصدار من مكتبتك؟"
@@ -2765,14 +2791,14 @@
         "tips": {
             "title": "نصائح وحيل",
             "civitai": {
-                "title": "تكامل CivitAI",
-                "description": "اربط حساب CivitAI الخاص بك: انتقل إلى صورة الملف الشخصي > الإعدادات > مفاتيح API > إضافة مفتاح API ثم الصقه في إعدادات LoRA Manager.",
-                "alt": "إعداد CivitAI API"
+                "title": "تكامل Civitai",
+                "description": "اربط حساب Civitai الخاص بك: انتقل إلى صورة الملف الشخصي > الإعدادات > مفاتيح API > إضافة مفتاح API ثم الصقه في إعدادات LoRA Manager.",
+                "alt": "إعداد Civitai API"
             },
             "download": {
                 "title": "تنزيل سهل",
-                "description": "استخدم عناوين URL الخاصة بـ CivitAI لتنزيل النماذج الجديدة وتثبيتها بسرعة.",
-                "alt": "تنزيل من CivitAI"
+                "description": "استخدم عناوين URL الخاصة بـ Civitai لتنزيل النماذج الجديدة وتثبيتها بسرعة.",
+                "alt": "تنزيل من Civitai"
             },
             "recipes": {
                 "title": "حفظ الوصفات",
@@ -2940,7 +2966,7 @@
             "title": "البدء باستخدام LoRA Manager",
             "stepsTitle": "الخطوات الأولى",
             "steps": {
-                "configure": "اضبط مجلدات النماذج لديك، وأضف مفتاح API الخاص بـ CivitAI إذا كنت تنوي تنزيل النماذج.",
+                "configure": "اضبط مجلدات النماذج لديك، وأضف مفتاح API الخاص بـ Civitai إذا كنت تنوي تنزيل النماذج.",
                 "find": "ابحث عن نموذج بتصفح المجلدات أو بالبحث في الأسماء والوسوم وكلمات التفعيل.",
                 "send": "استخدم «إرسال إلى ComfyUI» أو انسخ صيغة LoRA إلى عقدة متوافقة في LoRA Manager.",
                 "refresh": "استخدم «تحديث» بعد تغيير الملفات خارج LoRA Manager. ولا تعِد بناء ذاكرة التخزين المؤقت إلا عند وجود تناقضات فيها."
@@ -3035,6 +3061,10 @@
         "showNotifications": "إظهار إشعارات التحديث",
         "latestBadge": "الأحدث",
         "latestMain": "أحدث main",
+        "recentChangesOnMain": "[TODO: Translate] Recent changes on main",
+        "recapTitle": "[TODO: Translate] What's new",
+        "recapNowOn": "[TODO: Translate] You're now on",
+        "recapDismiss": "[TODO: Translate] Got it",
         "channel": "قناة التحديث",
         "channels": {
             "release": "الإصدار المستقر",
@@ -3079,13 +3109,13 @@
     },
     "extension": {
         "title": "[TODO: Translate] LM Civitai Extension",
-        "headline": "[TODO: Translate] Use LoRA Manager directly on CivitAI",
-        "description": "[TODO: Translate] Bring your local library and download workflow to CivitAI and CivArchive.",
-        "shortDescription": "[TODO: Translate] See local library status and download models, recipes, and workflows from CivitAI with one click.",
+        "headline": "[TODO: Translate] Use LoRA Manager directly on Civitai",
+        "description": "[TODO: Translate] Bring your local library and download workflow to Civitai and CivArchive.",
+        "shortDescription": "[TODO: Translate] See local library status and download models, recipes, and workflows from Civitai with one click.",
         "features": {
             "libraryStatus": "[TODO: Translate] See at a glance which models and versions are already in your local library.",
             "oneClickDownloads": "[TODO: Translate] Download models, recipes, workflows, and Required Components with one click.",
-            "downloadQueue": "[TODO: Translate] Manage parallel downloads and your queue without leaving CivitAI."
+            "downloadQueue": "[TODO: Translate] Manage parallel downloads and your queue without leaving Civitai."
         },
         "status": {
             "optional": "[TODO: Translate] Optional extension",
@@ -3121,7 +3151,7 @@
             "submitGithubIssue": "الإبلاغ عن مشكلة على GitHub",
             "joinDiscord": "الانضمام إلى Discord",
             "youtubeChannel": "قناة YouTube",
-            "civitaiProfile": "ملف CivitAI الشخصي",
+            "civitaiProfile": "ملف Civitai الشخصي",
             "supportKofi": "ادعم عبر Ko-fi",
             "supportPatreon": "ادعم عبر Patreon"
         },
@@ -3230,9 +3260,9 @@
             "checkpointReconnectFailed": "حدث خطأ أثناء إعادة ربط Checkpoint: {message}",
             "checkpointRestored": "تمت استعادة ربط Checkpoint السابق",
             "checkpointRestoreFailed": "حدث خطأ أثناء استعادة Checkpoint: {message}",
-            "checkpointDownloadUnavailable": "لا يمكن تنزيل هذا Checkpoint بدون معرّفات CivitAI - جرّب إعادة ربطه بملف Checkpoint محلي",
+            "checkpointDownloadUnavailable": "لا يمكن تنزيل هذا Checkpoint بدون معرّفات Civitai - جرّب إعادة ربطه بملف Checkpoint محلي",
             "missingLoraDownloadInfo": "معلومات التنزيل مفقودة لنموذج LoRA هذا",
-            "hashNotFoundOnCivitai": "تعذّر العثور على قيمة التجزئة لنموذج LoRA هذا على CivitAI — ربما حُدّث النموذج، أو أن قيمة التجزئة غير صالحة",
+            "hashNotFoundOnCivitai": "تعذّر العثور على قيمة التجزئة لنموذج LoRA هذا على Civitai — ربما حُدّث النموذج، أو أن قيمة التجزئة غير صالحة",
             "downloadLoraFailed": "تعذّر تنزيل LoRA: {message}",
             "cannotDelete": "تعذّر حذف الوصفة: معرّف الوصفة مفقود",
             "deleteConfirmationError": "حدث خطأ أثناء عرض تأكيد الحذف",
@@ -3275,6 +3305,9 @@
             "workflowNoWorkflow": "لا يوجد Workflow مضمّن في هذه الوصفة"
         },
         "models": {
+            "legacyConverting": "[TODO: Translate] Converting to safetensors...",
+            "legacyConverted": "[TODO: Translate] Converted. Original kept as .legacy. Select the new file in your workflows.",
+            "legacyConvertFailed": "[TODO: Translate] Conversion failed: {message}",
             "noModelsSelected": "لم يتم تحديد أي نماذج",
             "deletedSuccessfully": "تم حذف عناصر {type} بنجاح: {count}",
             "deleteFailed": "خطأ: {error}",
@@ -3311,8 +3344,8 @@
             "bulkUpdatesChecking": "جارٍ التحقق من تحديثات عناصر {type} المحددة...",
             "bulkUpdatesSuccess": "توجد تحديثات لعناصر {type} المحددة: {count}",
             "bulkUpdatesNone": "لم يتم العثور على تحديثات لعناصر {type} المحددة",
-            "bulkUpdatesMissing": "عناصر {type} المحددة غير مرتبطة بتحديثات CivitAI",
-            "bulkUpdatesPartialMissing": "تم تخطّي عناصر {type} المحددة بلا روابط CivitAI: {missing}",
+            "bulkUpdatesMissing": "عناصر {type} المحددة غير مرتبطة بتحديثات Civitai",
+            "bulkUpdatesPartialMissing": "تم تخطّي عناصر {type} المحددة بلا روابط Civitai: {missing}",
             "bulkUpdatesFailed": "تعذّر التحقق من تحديثات عناصر {type} المحددة: {message}",
             "invalidCharactersRemoved": "أُزيلت الأحرف غير الصالحة من اسم الملف",
             "filenameCannotBeEmpty": "لا يمكن أن يكون اسم الملف فارغًا",
@@ -3448,13 +3481,13 @@
         "contextMenu": {
             "contentRatingSet": "تم تعيين تصنيف المحتوى إلى {level}",
             "contentRatingFailed": "تعذّر تعيين تصنيف المحتوى: {message}",
-            "relinkSuccess": "تمت إعادة ربط النموذج بـ CivitAI بنجاح",
+            "relinkSuccess": "تمت إعادة ربط النموذج بـ Civitai بنجاح",
             "relinkFailed": "خطأ: {message}",
             "linkHfSuccess": "تم ربط النموذج بمصدره بنجاح",
             "linkHfFailed": "خطأ: {message}",
             "linkCivArchSuccess": "تمت إعادة ربط النموذج عبر CivitArchive بنجاح",
-            "fetchMetadataFirst": "اجلب البيانات الوصفية من CivitAI أولًا",
-            "noCivitaiInfo": "لا تتوفر معلومات CivitAI",
+            "fetchMetadataFirst": "اجلب البيانات الوصفية من Civitai أولًا",
+            "noCivitaiInfo": "لا تتوفر معلومات Civitai",
             "missingHash": "قيمة تجزئة النموذج غير متاحة",
             "enrichNeedsSource": "اربط هذا النموذج بمصدر نموذج أولًا (ربط النموذج → ربط بمصدر النموذج)",
             "enrichUnsupportedSource": "الإثراء بالذكاء الاصطناعي غير متاح لنماذج {source}"
@@ -3550,7 +3583,7 @@
         },
         "issues": {
             "civitai_api_key": {
-                "title": "مفتاح CivitAI API"
+                "title": "مفتاح Civitai API"
             },
             "cache_health": {
                 "title": "سلامة ذاكرة التخزين المؤقت للنماذج"
@@ -3606,14 +3639,14 @@
             "seconds": "ثانية"
         },
         "civitaiExtension": {
-            "title": "[TODO: Translate] Bring LoRA Manager to CivitAI",
+            "title": "[TODO: Translate] Bring LoRA Manager to Civitai",
             "content": "[TODO: Translate] See which models you already own and download models, recipes, and workflows with one click using LM Civitai Extension."
         },
         "communitySupport": {
             "title": "حافظ على ازدهار LoRA Manager بدعمك ❤️",
-            "content": "LoRA Manager مشروع شغف يطوّره مطور واحد بدوام كامل. يساعد دعمك على Ko-fi في تغطية تكاليف التطوير، ويُبقي التحديثات الجديدة متواصلة، ويفتح مفتاح ترخيص لـ LM CivitAI Extension كهدية شكر. كل مساهمة تُحدث فرقًا حقيقيًا.",
+            "content": "LoRA Manager مشروع شغف يطوّره مطور واحد بدوام كامل. يساعد دعمك على Ko-fi في تغطية تكاليف التطوير، ويُبقي التحديثات الجديدة متواصلة، ويفتح مفتاح ترخيص لـ LM Civitai Extension كهدية شكر. كل مساهمة تُحدث فرقًا حقيقيًا.",
             "supportCta": "ادعم عبر Ko-fi",
-            "learnMore": "دليل LM CivitAI Extension"
+            "learnMore": "دليل LM Civitai Extension"
         },
         "cacheHealth": {
             "corrupted": {
@@ -3631,13 +3664,13 @@
         },
         "otherModels": {
             "title": "إدارة النماذج الأخرى متاحة",
-            "content": "افحص النماذج الأخرى وأدِرها ونزّلها من CivitAI من صفحة مخصّصة واحدة: VAE / Upscaler / Text Encoder / CLIP Vision / ControlNet.",
+            "content": "افحص النماذج الأخرى وأدِرها ونزّلها من Civitai من صفحة مخصّصة واحدة: VAE / Upscaler / Text Encoder / CLIP Vision / ControlNet.",
             "enable": "تفعيل النماذج الأخرى",
             "openSettings": "فتح الإعدادات"
         },
         "bulkFetchPrompt": {
             "title": "أحيِ مكتبتك",
-            "content": "وجد الفحص الأول النماذج التالية بلا بيانات وصفية: {count}. اجلب معلوماتها من CivitAI للحصول على صور المعاينة والأوصاف وكلمات التفعيل.",
+            "content": "وجد الفحص الأول النماذج التالية بلا بيانات وصفية: {count}. اجلب معلوماتها من Civitai للحصول على صور المعاينة والأوصاف وكلمات التفعيل.",
             "fetch": "جلب البيانات الوصفية",
             "later": "ربما لاحقًا"
         },
@@ -3660,6 +3693,7 @@
             },
             "extensionSub": "[TODO: Translate] Core LoRA Manager stays free · 7-day trial",
             "searchPlaceholder": "[TODO: Translate] Search supporters…",
+            "empty": "[TODO: Translate] No supporters yet.",
             "noMatches": "[TODO: Translate] No matching supporter",
             "loadError": "[TODO: Translate] Could not load supporters list",
             "note": "صُنع بعناية. يستمر بفضلك."
@@ -3673,6 +3707,8 @@
             "tabsAria": "[TODO: Translate] Statistics sections",
             "scopeAria": "[TODO: Translate] Model type scope",
             "scopeAllTypes": "[TODO: Translate] All model types",
+            "scopeTrackedModels": "[TODO: Translate] LoRAs, checkpoints & embeddings",
+            "scopeNote": "[TODO: Translate] Statistics currently cover LoRAs, checkpoints, and embeddings. Other models, workflows, and wildcards are not included.",
             "refreshAria": "[TODO: Translate] Refresh statistics",
             "rangeAria": "[TODO: Translate] Time range",
             "daysShort": "[TODO: Translate] {days}d",
@@ -3826,6 +3862,7 @@
             "typeCol": "[TODO: Translate] Type",
             "downloadedCol": "[TODO: Translate] Downloaded",
             "noDownloadRecords": "[TODO: Translate] No downloads recorded in this window",
+            "noFilteredDownloads": "[TODO: Translate] No downloads match this filter",
             "queueLogScopeShort": "[TODO: Translate] Queue log: all types",
             "queueLogScopeNote": "[TODO: Translate] Queue log covers all model types."
         },
@@ -3867,9 +3904,10 @@
             "rematchFailed": "[TODO: Translate] Rematch failed: {message}",
             "bulkSelected": "[TODO: Translate] {count} selected",
             "emptyLibraryTitle": "[TODO: Translate] No recipes yet",
+            "emptyLibraryBody": "[TODO: Translate] Import recipe images to get started.",
             "emptyFolderTitle": "[TODO: Translate] No recipes in this folder",
+            "emptyFolderBody": "[TODO: Translate] This folder has no recipes. Pick another folder or return to the library root.",
             "emptyFilterTitle": "[TODO: Translate] No matching recipes",
-            "clearFilters": "[TODO: Translate] Clear filters",
             "loadFailed": "[TODO: Translate] Could not load recipes",
             "moveToFolder": "[TODO: Translate] Move to folder…",
             "moveDialogTitleOne": "[TODO: Translate] Move recipe",
@@ -3935,7 +3973,7 @@
                 "stepReview": "[TODO: Translate] Review",
                 "stepMissing": "[TODO: Translate] Missing LoRAs",
                 "sourceLabel": "[TODO: Translate] Image URLs or local paths",
-                "sourceTip": "[TODO: Translate] CivitAI image URLs, direct image URLs or local image paths. One per line.",
+                "sourceTip": "[TODO: Translate] Civitai image URLs, direct image URLs or local image paths. One per line.",
                 "sourceInfoAria": "[TODO: Translate] Supported sources",
                 "sourcePlaceholder": "[TODO: Translate] https://civitai.com/images/1048293\n/path/to/recipe.png",
                 "uploadImages": "[TODO: Translate] Upload images",
@@ -3947,7 +3985,7 @@
                 "downloadMissingNoneTip": "[TODO: Translate] No downloadable missing LoRAs",
                 "selectedToDownload": "[TODO: Translate] {count} selected to download",
                 "loraRootLabel": "[TODO: Translate] LoRA root",
-                "deletedLoraTip": "[TODO: Translate] Deleted from CivitAI and cannot be downloaded",
+                "deletedLoraTip": "[TODO: Translate] Deleted from Civitai and cannot be downloaded",
                 "importOne": "[TODO: Translate] Import recipe",
                 "importMany": "[TODO: Translate] Import {count} recipes",
                 "importAndDownload": "[TODO: Translate] Import & Download ({count})",
@@ -4012,19 +4050,20 @@
             "dirRelocate": "[TODO: Translate] Relocate centralized storage folder",
             "helpTitle": "[TODO: Translate] Help & shortcuts",
             "keyboardShortcuts": "[TODO: Translate] Keyboard shortcuts",
+            "sectionsAria": "[TODO: Translate] Settings sections",
             "docsLinks": "[TODO: Translate] Documentation & support",
             "shortcutSearch": "[TODO: Translate] Focus search",
             "shortcutBulk": "[TODO: Translate] Toggle bulk selection",
             "shortcutRefresh": "[TODO: Translate] Refresh library",
             "shortcutDownload": "[TODO: Translate] Open download wizard",
-            "shortcutSelectAll": "[TODO: Translate] Select all loaded models",
+            "shortcutSelectAll": "[TODO: Translate] Select all matching models",
             "shortcutPrevNextModel": "[TODO: Translate] Previous / next model (in detail)",
+            "shortcutPrevNextMedia": "[TODO: Translate] Previous / next example or preview (in detail)",
             "shortcutClose": "[TODO: Translate] Close dialog / exit bulk mode",
             "docRepo": "[TODO: Translate] GitHub repository",
             "docWiki": "[TODO: Translate] Wiki & user guide",
             "docReleases": "[TODO: Translate] Release notes",
             "docIssues": "[TODO: Translate] Report an issue",
-            "updatesTitle": "[TODO: Translate] Application updates",
             "channelLabel": "[TODO: Translate] Update channel",
             "channelRelease": "[TODO: Translate] Release (stable)",
             "channelNightly": "[TODO: Translate] Nightly",
@@ -4033,17 +4072,19 @@
             "upToDate": "[TODO: Translate] Up to date",
             "nightlyBehindOne": "[TODO: Translate] 1 commit behind main",
             "nightlyBehindMany": "[TODO: Translate] {count} commits behind main",
-            "nightlyBehindMain": "[TODO: Translate] Behind main",
             "updateAvailableLabel": "[TODO: Translate] Update available",
             "checkingUpdates": "[TODO: Translate] Checking for updates…",
             "checkAgain": "[TODO: Translate] Check again",
             "updateNowBtn": "[TODO: Translate] Update now",
-            "confirmUpdateBtn": "[TODO: Translate] Confirm update",
-            "updateConfirmPrompt": "[TODO: Translate] Download and install this update now? The server writes plugin files and restores your settings afterward.",
-            "updateSuccessReload": "[TODO: Translate] Update installed. Reload the page to load the new UI.",
+            "updateSuccessReload": "[TODO: Translate] Update installed.",
             "reloadPageBtn": "[TODO: Translate] Reload page",
-            "channelSwitchWarning": "[TODO: Translate] Changing channel replaces installed plugin files on disk. Apply to switch now?",
+            "channelSwitchWarning": "[TODO: Translate] Switching channel replaces installed plugin files on disk. Local code changes may be lost.",
             "switchChannelBtn": "[TODO: Translate] Switch channel now",
+            "confirmSwitchBtn": "[TODO: Translate] Confirm switch",
+            "selfUpdateBlockEnv": "[TODO: Translate] In-app update is disabled in this environment.",
+            "selfUpdateBlockBranch": "[TODO: Translate] In-app update is unavailable on development branch {branch}. Update manually with Git, or use a separate clean release install for in-app updates.",
+            "selfUpdateBlockDirty": "[TODO: Translate] In-app update is unavailable because plugin source files have local changes. Commit or revert those changes before updating.",
+            "selfUpdateBlockGeneric": "[TODO: Translate] In-app update is unavailable for this installation.",
             "installModeLabel": "[TODO: Translate] Install type",
             "zipInstallLabel": "[TODO: Translate] ZIP package",
             "downloadingUpdate": "[TODO: Translate] Updating…",
@@ -4089,7 +4130,7 @@
             "saved": "[TODO: Translate] Metadata saved",
             "saveFailed": "[TODO: Translate] Could not save metadata",
             "renameFailed": "[TODO: Translate] Could not rename model file",
-            "relinked": "[TODO: Translate] Model relinked to CivitAI",
+            "relinked": "[TODO: Translate] Model relinked to Civitai",
             "sourceLinked": "[TODO: Translate] Model source URL linked",
             "linkFailed": "[TODO: Translate] Could not link model source"
         },
@@ -4132,6 +4173,7 @@
             "bulkTagsHint": "[TODO: Translate] Press Enter or comma to add",
             "removeTagAria": "[TODO: Translate] Remove tag {tag}",
             "title": "[TODO: Translate] LoRA Library",
+            "otherModelsTitle": "[TODO: Translate] Other Models",
             "models": "[TODO: Translate] models",
             "results": "[TODO: Translate] results",
             "allFolders": "[TODO: Translate] All folders",
@@ -4151,15 +4193,23 @@
             "loadErrorTitle": "[TODO: Translate] Could not load the library",
             "loadErrorBody": "[TODO: Translate] The LoRA Manager API did not respond. Check that ComfyUI or the standalone server is running, then try again.",
             "emptyTitle": "[TODO: Translate] No LoRAs here yet",
+            "emptyTitleNoun": "[TODO: Translate] No {type} here yet",
             "emptyBody": "[TODO: Translate] Download a model to get started.",
+            "emptyBodyNoun": "[TODO: Translate] Add {type} to your library to see them here.",
+            "folderEmptyTitleNoun": "[TODO: Translate] No {type} in this folder",
             "folderEmptyBody": "[TODO: Translate] This folder has no LoRAs in it. Pick another folder or return to the library root.",
-            "noResultsTitle": "[TODO: Translate] No LoRAs match this search",
+            "folderEmptyBodyNoun": "[TODO: Translate] This folder has no {type} in it. Pick another folder or return to the library root.",
+            "noResultsTitleNoun": "[TODO: Translate] No matching {type}",
             "noResultsBody": "[TODO: Translate] Clear filters or try another search.",
-            "clearFilters": "[TODO: Translate] Clear all",
+            "clearFilters": "[TODO: Translate] Clear filters",
             "backToRoot": "[TODO: Translate] Back to LoRA root",
+            "backToRootNoun": "[TODO: Translate] Back to {root}",
             "baseModelChip": "[TODO: Translate] Base",
             "directFilesOnly": "[TODO: Translate] Direct files only",
             "rootFilesOnly": "[TODO: Translate] Root files only",
+            "excludedBadge": "[TODO: Translate] Excluded",
+            "listScopeEmptyTitleNoun": "[TODO: Translate] No {type} directly here",
+            "listScopeEmptyBody": "[TODO: Translate] Subfolders contain {type}. List view shows only files directly in the selected location; include subfolders to see the rest.",
             "sortShuffleGroup": "[TODO: Translate] Shuffle",
             "baseModelNoMatch": "[TODO: Translate] No matching base models",
             "baseModelSearchPlaceholder": "[TODO: Translate] Search or enter base model…",
@@ -4179,13 +4229,11 @@
             "moveNoSubfolders": "[TODO: Translate] No subfolders yet",
             "moveRootLabel": "[TODO: Translate] Root folder",
             "moveTarget": "[TODO: Translate] Destination",
-            "moveTreeRoot": "[TODO: Translate] Root (no subfolder)",
-            "moveUseDefaultPathHint": "[TODO: Translate] Move into the folder template under the selected root",
             "allVersionsChip": "[TODO: Translate] All versions: {name}",
             "baseModelSubtitle": "[TODO: Translate] {count} selected",
             "bulkTagsReplaceWarning": "[TODO: Translate] Replaces all existing tags on {count} selected models",
             "groupToggleFailed": "[TODO: Translate] Could not update grouping setting",
-            "moveSubmitMany": "[TODO: Translate] Move {count} items",
+            "moveSubmitMany": "[TODO: Translate] Move {count} {type}",
             "moveTitleMany": "[TODO: Translate] Move {count} LoRAs to folder",
             "moveTitleManyItems": "[TODO: Translate] Move {count} {type} to folder",
             "nouns": {
@@ -4219,7 +4267,7 @@
             "movedNoun": "[TODO: Translate] Moved {count} {type}",
             "deletedNounToast": "[TODO: Translate] Deleted {count} {type}",
             "copyEmbeddingSyntaxLabel": "[TODO: Translate] Copy embedding syntax",
-            "noCivitaiModelId": "[TODO: Translate] This model has no CivitAI model ID.",
+            "noCivitaiModelId": "[TODO: Translate] This model has no Civitai model ID.",
             "typeChip": "[TODO: Translate] Type",
             "autoOrganize": {
                 "scopeAll": "[TODO: Translate] All library models",
@@ -4254,7 +4302,6 @@
             "favoriteDone": "[TODO: Translate] Added to favorites: {count}",
             "copiedAll": "[TODO: Translate] LoRA syntax copied",
             "deletedToastCount": "[TODO: Translate] Deleted models: {count}",
-            "exampleDownloadStarted": "[TODO: Translate] Example images download started",
             "noExampleHashes": "[TODO: Translate] Selected models have no hashes available for example download",
             "examplePartialHashes": "[TODO: Translate] Only {count} selected models have known hashes; downloading examples for those",
             "excludedOk": "[TODO: Translate] Model excluded from library",
@@ -4262,7 +4309,7 @@
             "movedOne": "[TODO: Translate] Model moved",
             "movedMany": "[TODO: Translate] {count} models moved",
             "movePartial": "[TODO: Translate] {ok} moved, {fail} failed ({name})",
-            "noCivitaiIds": "[TODO: Translate] Selected models have no CivitAI model IDs.",
+            "noCivitaiIds": "[TODO: Translate] Selected models have no Civitai model IDs.",
             "partialResult": "[TODO: Translate] {ok} updated, {fail} failed",
             "partialResultFail": "[TODO: Translate] {ok} updated, {fail} failed{name}",
             "cancelledSummary": "[TODO: Translate] Cancelled after {ok} updated",
@@ -4281,6 +4328,8 @@
             "deselect": "[TODO: Translate] Deselect {name}",
             "openDetails": "[TODO: Translate] {name} — open details",
             "dropPreview": "[TODO: Translate] Drop to replace preview",
+            "legacyFormat": "[TODO: Translate] Legacy format",
+            "legacyFormatHint": "[TODO: Translate] Legacy format: old non-zip PyTorch checkpoint. PyTorch 2.16 and newer refuse to load it with weights_only=True, which ComfyUI uses. Open details to convert.",
             "editQuantization": "[TODO: Translate] Edit precision / quantization",
             "quantSaved": "[TODO: Translate] Precision updated",
             "reblur": "[TODO: Translate] Hide sensitive content again"
@@ -4288,7 +4337,7 @@
         "menu": {
             "title": "[TODO: Translate] Model actions",
             "metadataRefreshFailed": "[TODO: Translate] Could not refresh metadata",
-            "metadataRefreshed": "[TODO: Translate] Metadata refreshed from CivitAI",
+            "metadataRefreshed": "[TODO: Translate] Metadata refreshed from Civitai",
             "standaloneShort": "[TODO: Translate] Standalone"
         },
         "detail": {
@@ -4315,11 +4364,13 @@
             "deleteConfirm": "[TODO: Translate] Delete example",
             "deleteExample": "[TODO: Translate] Delete example",
             "deleteNeedsHash": "[TODO: Translate] The model hash is not ready yet, so this example cannot be deleted.",
+            "deleteArchivedTitle": "[TODO: Translate] Delete this historical example?",
             "deleteTitle": "[TODO: Translate] Delete this custom example?",
             "dialogDescription": "[TODO: Translate] Model details, examples, versions and file information.",
             "exampleActions": "[TODO: Translate] Example actions",
             "exampleAlt": "[TODO: Translate] {name} example {index}",
             "exampleDeleted": "[TODO: Translate] Example deleted",
+            "archivedBadge": "[TODO: Translate] History",
             "exampleLabel": "[TODO: Translate] Example",
             "examplesCount": "[TODO: Translate] {count} examples",
             "fillFrame": "[TODO: Translate] Fill stage frame",
@@ -4354,23 +4405,25 @@
             "importUnsupported": "[TODO: Translate] {count} files skipped: unsupported format.",
             "importUploading": "[TODO: Translate] Uploading…",
             "importedCount": "[TODO: Translate] {count} examples imported",
-            "loadErrorBody": "[TODO: Translate] The model details could not be loaded right now. Try again or open the classic UI.",
+            "loadErrorBody": "[TODO: Translate] The model details could not be loaded right now. Check your connection and try again.",
             "loadErrorTitle": "[TODO: Translate] Could not load model details",
             "loadWarning": "[TODO: Translate] Could not refresh details. Showing the saved information.",
+            "modelNotFoundTitle": "[TODO: Translate] Model not found",
+            "modelNotFoundBody": "[TODO: Translate] This model may have been moved, renamed, or deleted. Return to the library to refresh the list, or retry if the file was just restored.",
             "loading": "[TODO: Translate] Loading model details",
             "moreExampleActions": "[TODO: Translate] More example actions",
             "negativePrompt": "[TODO: Translate] Negative",
             "negativePromptCopied": "[TODO: Translate] Negative prompt copied to clipboard.",
             "nextExample": "[TODO: Translate] Next example",
             "nextModel": "[TODO: Translate] Next model",
-            "noCivitaiExamples": "[TODO: Translate] No CivitAI examples yet.",
+            "noCivitaiExamples": "[TODO: Translate] No Civitai examples yet.",
             "noCustomExamples": "[TODO: Translate] No custom examples yet.",
             "noExamplePathHint": "[TODO: Translate] Example images folder is not set. Set one in Settings to use local example images.",
             "noExamplesTitle": "[TODO: Translate] No examples yet",
             "noGenerationMeta": "[TODO: Translate] No generation metadata found for this example.",
             "noSelection": "[TODO: Translate] No model selected.",
             "notes": "[TODO: Translate] Notes",
-            "openOnCivitai": "[TODO: Translate] Open on CivitAI",
+            "openOnCivitai": "[TODO: Translate] Open on Civitai",
             "openOriginal": "[TODO: Translate] Open original",
             "openViewer": "[TODO: Translate] Open full-screen viewer",
             "paramClipSkip": "[TODO: Translate] CLIP SKIP",
@@ -4392,7 +4445,7 @@
             "setAsPreview": "[TODO: Translate] Set as preview",
             "setPreviewFailed": "[TODO: Translate] Failed to set preview: {message}",
             "showAllExamples": "[TODO: Translate] Show all examples",
-            "sourceCivitai": "[TODO: Translate] CivitAI",
+            "sourceCivitai": "[TODO: Translate] Civitai",
             "sourceCustom": "[TODO: Translate] CUSTOM",
             "tabsLabel": "[TODO: Translate] Model information",
             "title": "[TODO: Translate] Model details",
@@ -4403,18 +4456,18 @@
             "editMetadataModelName": "[TODO: Translate] Model name",
             "editMetadataVersion": "[TODO: Translate] Version name",
             "triggerRemove": "[TODO: Translate] Remove trigger word",
-            "linkCivitaiTitle": "[TODO: Translate] Link to CivitAI / CivArchive",
+            "linkCivitaiTitle": "[TODO: Translate] Link to Civitai / CivArchive",
             "relinkModelSubmit": "[TODO: Translate] Re-link model",
             "linkSourceSubmit": "[TODO: Translate] Link source",
             "linkSourceClose": "[TODO: Translate] Close link dialog",
-            "relinkWarning": "[TODO: Translate] Overwrites CivitAI metadata and may change hash",
+            "relinkWarning": "[TODO: Translate] Overwrites Civitai metadata and may change hash",
             "linkUrlCivitaiLabel": "[TODO: Translate] Model page URL",
             "linkUrlSourceLabel": "[TODO: Translate] Source URL",
             "versions": {
                 "ignoreModelFailed": "[TODO: Translate] Could not update model ignore setting",
                 "ignoreVersionFailed": "[TODO: Translate] Could not update version ignore setting",
                 "restored": "[TODO: Translate] Restored local file",
-                "refreshTooltip": "[TODO: Translate] Refresh versions from CivitAI",
+                "refreshTooltip": "[TODO: Translate] Refresh versions from Civitai",
                 "empty": "[TODO: Translate] No versions match this filter.",
                 "onsiteOnly": "[TODO: Translate] Generation on Civitai only",
                 "downloading": "[TODO: Translate] Downloading…",
@@ -4443,6 +4496,11 @@
             "versionNameInvalid": "[TODO: Translate] Version name must be 1–100 characters.",
             "locationOpened": "[TODO: Translate] Opened model folder",
             "locationOpenFailed": "[TODO: Translate] Could not open folder location",
+            "legacyNotice": "[TODO: Translate] Legacy format: PyTorch 2.16+ refuses to load it.",
+            "legacyConvert": "[TODO: Translate] Convert to safetensors",
+            "legacyConverting": "[TODO: Translate] Converting…",
+            "legacyConverted": "[TODO: Translate] Converted. Original kept as .legacy. Select the new file in your workflows.",
+            "legacyConvertFailed": "[TODO: Translate] Could not convert this model",
             "hashCalculated": "[TODO: Translate] SHA256 hash calculated",
             "renameFile": "[TODO: Translate] Rename file",
             "changeBaseModel": "[TODO: Translate] Change base model",
@@ -4516,6 +4574,8 @@
             "showingCount": "[TODO: Translate] Showing {shown} entries",
             "bufferedCount": "[TODO: Translate] {total} buffered (capacity {capacity})",
             "emptyTitle": "[TODO: Translate] No log entries match",
+            "emptyFilterBody": "[TODO: Translate] Try a different log level or search term.",
+            "noLogsTitle": "[TODO: Translate] No log entries yet",
             "emptyBody": "[TODO: Translate] Run an operation such as a filename template rename, auto-organize, or metadata fetch. Failures and skipped items will be recorded here.",
             "loadError": "[TODO: Translate] Could not load logs",
             "retry": "[TODO: Translate] Retry",
@@ -4536,7 +4596,7 @@
             "titleRefreshMetadata": "[TODO: Translate] Refreshing metadata",
             "titleUnfavoriting": "[TODO: Translate] Unfavoriting models",
             "titleFavoriting": "[TODO: Translate] Favoriting models",
-            "detailCheckingUpdates": "[TODO: Translate] Checking CivitAI for updates…",
+            "detailCheckingUpdates": "[TODO: Translate] Checking Civitai for updates…",
             "titleCheckUpdates": "[TODO: Translate] Check model updates",
             "titleExampleImagesSync": "[TODO: Translate] Example images sync",
             "titleMetadataFetch": "[TODO: Translate] Metadata fetch",
@@ -4567,18 +4627,18 @@
         },
         "fetchAll": {
             "allUpdatedShort": "[TODO: Translate] Metadata updated",
-            "reportScope": "[TODO: Translate] CivitAI metadata refresh",
+            "allUpToDate": "[TODO: Translate] All metadata is already up to date",
+            "reportScope": "[TODO: Translate] Civitai metadata refresh",
             "viewReport": "[TODO: Translate] View report",
-            "started": "[TODO: Translate] Fetching all metadata…",
             "continuesInTasks": "[TODO: Translate] Metadata fetch continues on the server",
-            "failed": "[TODO: Translate] Could not fetch metadata from CivitAI",
-            "menuItem": "[TODO: Translate] Fetch all CivitAI metadata",
+            "failed": "[TODO: Translate] Could not fetch metadata from Civitai",
+            "menuItem": "[TODO: Translate] Fetch all Civitai metadata",
             "cancelledInfo": "[TODO: Translate] Metadata fetch cancelled — partial results in report",
             "alreadyRunning": "[TODO: Translate] Bulk metadata fetch is already running",
             "rateLimitedTitle": "[TODO: Translate] Metadata fetch paused — rate limit",
             "cancelledTitle": "[TODO: Translate] Metadata fetch cancelled",
             "reportTitle": "[TODO: Translate] Metadata fetch report",
-            "rateLimitedHint": "[TODO: Translate] CivitAI rate limit reached. Remaining items were deferred — retry later.",
+            "rateLimitedHint": "[TODO: Translate] Civitai rate limit reached. Remaining items were deferred — retry later.",
             "cancelledHint": "[TODO: Translate] The operation was stopped before all items finished.",
             "reportCopied": "[TODO: Translate] Report copied to clipboard",
             "csvDownloadStarted": "[TODO: Translate] CSV download started",
@@ -4588,16 +4648,13 @@
             "allSucceeded": "[TODO: Translate] All {count} items updated successfully"
         },
         "examples": {
-            "syncStartFailed": "[TODO: Translate] Could not start example images sync",
-            "forceStarted": "[TODO: Translate] Forced example images sync started",
-            "missingStarted": "[TODO: Translate] Missing example images sync started"
+            "syncStartFailed": "[TODO: Translate] Could not start example images sync"
         },
         "download": {
             "selectAtLeastOneFile": "[TODO: Translate] Select at least one file",
             "wizard": {
                 "stepUrl": "[TODO: Translate] URL",
                 "stepDestination": "[TODO: Translate] Destination",
-                "defaultPathLabel": "[TODO: Translate] Default download path",
                 "loadModelError": "[TODO: Translate] Failed to load model info",
                 "enterUrlError": "[TODO: Translate] Enter at least one download URL",
                 "title": "[TODO: Translate] Download models",
@@ -4627,13 +4684,12 @@
                 "omittedFilesNote": "[TODO: Translate] Non-weight files omitted: {count}",
                 "stepReviewVersion": "[TODO: Translate] Review & Version",
                 "stepFiles": "[TODO: Translate] Files",
-                "sourceSubtitle": "[TODO: Translate] CivitAI, CivArchive, Hugging Face, ModelScope, OpenModelDB",
+                "sourceSubtitle": "[TODO: Translate] Civitai, CivArchive, Hugging Face, ModelScope, OpenModelDB",
                 "fileCountOne": "[TODO: Translate] 1 file",
                 "fileCountMany": "[TODO: Translate] {count} files",
                 "weightFileOne": "[TODO: Translate] 1 file selected",
                 "weightFilesMany": "[TODO: Translate] {count} files selected",
-                "selectedItemsCount": "[TODO: Translate] {count} items",
-                "newFolderAction": "[TODO: Translate] + New folder"
+                "selectedItemsCount": "[TODO: Translate] {count} items"
             },
             "summary": {
                 "statusDone": "[TODO: Translate] Done",
@@ -4641,13 +4697,13 @@
                 "succeededCount": "[TODO: Translate] {count} succeeded",
                 "failedCount": "[TODO: Translate] {count} failed",
                 "cancelledCount": "[TODO: Translate] {count} cancelled",
-                "buyOrUnlock": "[TODO: Translate] Buy or unlock on CivitAI",
+                "buyOrUnlock": "[TODO: Translate] Buy or unlock on Civitai",
                 "retryUnfinished": "[TODO: Translate] Retry unfinished ({count})",
                 "skippedCount": "[TODO: Translate] {count} skipped",
                 "totalCount": "[TODO: Translate] {count} total",
                 "openSource": "[TODO: Translate] Open source"
             },
-            "unlockOnCivitai": "[TODO: Translate] Unlock on CivitAI",
+            "unlockOnCivitai": "[TODO: Translate] Unlock on Civitai",
             "openWizard": "[TODO: Translate] Download models…",
             "batchAlreadyRunning": "[TODO: Translate] A download batch is already running — retry once it finishes.",
             "batchStoppedSummary": "[TODO: Translate] Download stopped: {succeeded} completed, {cancelled} cancelled",
@@ -4675,8 +4731,7 @@
             "onlyShow": "[TODO: Translate] Only show updates",
             "checkAllShort": "[TODO: Translate] Check for updates…",
             "confirmTitle": "[TODO: Translate] Check updates for all models?",
-            "confirmBody": "[TODO: Translate] First check queries all tracked models on CivitAI (may make many API requests).",
-            "checkDone": "[TODO: Translate] Updates available: {count}"
+            "confirmBody": "[TODO: Translate] First check queries all tracked models on Civitai (may make many API requests)."
         },
         "autoOrganize": {
             "title": "[TODO: Translate] Auto-organize…",
@@ -4690,8 +4745,6 @@
             "created": "[TODO: Translate] Folder created",
             "renamed": "[TODO: Translate] Folder renamed",
             "dropToMoveHint": "[TODO: Translate] Move models to folder: {count}",
-            "scanned": "[TODO: Translate] Scanned folder: {name}",
-            "updatesChecked": "[TODO: Translate] Updates found in folder: {count}",
             "nameTooLong": "[TODO: Translate] Folder name is too long (max 120 characters)",
             "runningShort": "[TODO: Translate] Running…",
             "expandAria": "[TODO: Translate] Expand {name}",
@@ -4700,7 +4753,7 @@
             "symlinkParentError": "[TODO: Translate] Subfolders cannot be created inside a symbolic link folder"
         },
         "duplicates": {
-            "cleaningUp": "[TODO: Translate] Cleaning up…",
+            "cleaningUp": "[TODO: Translate] Deleting…",
             "scopeFiltered": "[TODO: Translate] Current filter",
             "deletePartial": "[TODO: Translate] {deleted} staged, {failed} failed — review failures",
             "cacheUpdateFailed": "[TODO: Translate] Files moved to trash, but the library cache could not be updated — run Rebuild Cache to refresh the list.",
@@ -4739,11 +4792,11 @@
             "ignoreGroup": "[TODO: Translate] Ignore group",
             "keepBadge": "[TODO: Translate] Keep",
             "markedSummary": "[TODO: Translate] {count} marked · {bytes}",
-            "previewCleanup": "[TODO: Translate] Preview cleanup ({count})",
-            "confirmTitle": "[TODO: Translate] Confirm duplicate cleanup",
+            "previewCleanup": "[TODO: Translate] Review & delete ({count})",
+            "confirmTitle": "[TODO: Translate] Delete marked duplicates",
             "confirmSubtitle": "[TODO: Translate] Keep 1 file per group · Undo within 20s",
-            "confirmDelete": "[TODO: Translate] Clean up {count} files",
-            "confirmDeleteOne": "[TODO: Translate] Clean up 1 file",
+            "confirmDelete": "[TODO: Translate] Delete {count} files",
+            "confirmDeleteOne": "[TODO: Translate] Delete 1 file",
             "stagedToastOne": "[TODO: Translate] 1 duplicate file staged for deletion",
             "stagedToastMany": "[TODO: Translate] {count} duplicate files staged for deletion",
             "groupMarkedLabel": "[TODO: Translate] Marked {size}",

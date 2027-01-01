@@ -44,6 +44,7 @@ from ..utils.settings_paths import (
     get_legacy_settings_path,
     get_settings_dir_override,
     is_settings_dir_pinned,
+    validate_backup_path,
 )
 from ..utils.tag_priorities import (
     PriorityTagEntry,
@@ -225,6 +226,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "unknown_base_model_routing": "diffusion_model",
     "backup_auto_enabled": True,
     "backup_retention_count": 5,
+    "backup_path": "",
     "use_new_license_icons": True,
     "group_by_model": False,
     "sticky_controls": False,
@@ -233,6 +235,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "llm_api_key": "",
     "llm_api_base": "",  # empty = provider default
     "llm_model": "",  # e.g. "gpt-4o-mini"
+    "llm_provider_profiles": [],  # user-defined OpenAI-compatible presets
 }
 
 ANIMA_LORA_REMAP_MODES = ("warn", "skip", "off")
@@ -291,6 +294,7 @@ class SettingsManager:
         self._migrate_download_path_template()
         self._auto_set_default_roots()
         self._check_environment_variables()
+        self._migrate_llm_provider_profiles()
         self._collect_configuration_warnings()
 
         portable_override = _portable_env_override()
@@ -1151,6 +1155,15 @@ class SettingsManager:
             del self.settings["download_path_template"]
             self._save_settings()
             logger.info("Migration completed")
+
+    def _migrate_llm_provider_profiles(self) -> None:
+        """Move the removed hardcoded ``trustedrouter`` preset to a profile."""
+
+        from .llm_service import migrate_legacy_llm_provider_settings
+
+        if migrate_legacy_llm_provider_settings(self.settings):
+            logger.info("Migrated the legacy trustedrouter provider to a saved profile")
+            self._save_settings()
 
     def _auto_set_default_roots(self):
         """Ensure default root paths always point at a current valid root.
@@ -2153,6 +2166,8 @@ class SettingsManager:
             value = self._normalize_workflow_path(value)
         elif key == "workflow_path":
             value = self._normalize_workflow_path(value)
+        elif key == "backup_path":
+            value = validate_backup_path(value)
         elif key == "recipes_path":
             current_recipes_dir = self._get_effective_recipes_dir()
             value = self._normalize_recipes_path_value(value)

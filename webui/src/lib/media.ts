@@ -51,8 +51,22 @@ export function isVideoPreviewUrl(url: string | null | undefined): boolean {
 
 export const FALLBACK_PREVIEW_PATH = '/loras_static/images/no-preview.png'
 
+/** Offset used to request a decodable first frame from a paused video. */
+export const VIDEO_STILL_FRAME_TIME = 0.001
+
 /**
- * CivitAI's image CDN exposes resized derivatives by replacing the
+ * Ask a poster-less video to paint its first frame while paused. WebKit skips
+ * decoding a frame for `preload="metadata"` unless the URL carries a time
+ * fragment, which leaves paused video previews blank until playback starts.
+ */
+export function videoFirstFrameUrl(url: string | null | undefined): string {
+  if (!url) return ''
+  const withoutFragment = String(url).split('#', 1)[0]
+  return `${withoutFragment}#t=${VIDEO_STILL_FRAME_TIME}`
+}
+
+/**
+ * Civitai's image CDN exposes resized derivatives by replacing the
  * `/original=true/` segment with `/width=<n>/`. Use a 450px derivative for
  * gallery tiles / showcase thumbs (100 KB instead of multiple MB) and keep
  * the original URL for the anchor target.

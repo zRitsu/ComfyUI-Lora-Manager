@@ -96,7 +96,7 @@ async function settle(): Promise<void> {
 
 async function mountPanel(
   props: Partial<InstanceType<typeof RichVersionsPanel>['$props']> = {},
-  options: { versionGrouping?: string; settings?: Record<string, unknown> } = {},
+  options: { versionGrouping?: string; settings?: Record<string, unknown>; queryClient?: QueryClient } = {},
 ) {
   pinia = createPinia()
   setActivePinia(pinia)
@@ -106,7 +106,7 @@ async function mountPanel(
       ...(options.versionGrouping !== undefined ? { version_grouping: options.versionGrouping } : {}),
     }
   }
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+  const queryClient = options.queryClient ?? new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
   const wrapper = mount(RichVersionsPanel, {
     props: { modelId: 42, currentVersionId: 101, baseModel: 'FLUX.1 D', ...props },
     global: { plugins: [pinia, [VueQueryPlugin, { queryClient }]] },
@@ -142,7 +142,7 @@ describe('RichVersionsPanel F02/F03', () => {
   it('renders the no-model info box and skips API when modelId is null', async () => {
     const wrapper = await mountPanel({ modelId: null })
     expect(q('rich-versions-no-model').textContent).toContain(
-      'This model is missing a CivitAI model id.',
+      'This model is missing a Civitai model id.',
     )
     expect(q('rich-versions-no-model').classList.contains('text-xs')).toBe(true)
     expect(api.fetchLoraUpdateVersionsRecord).not.toHaveBeenCalled()
@@ -555,7 +555,7 @@ describe('RichVersionsPanel F02/F03', () => {
     expect(wrapper.find('[data-testid="version-download"]').exists()).toBe(true)
   })
 
-  it('inline error strip shows Unlock on CivitAI, Retry and dismiss without bulky nested box', async () => {
+  it('inline error strip shows Unlock on Civitai, Retry and dismiss without bulky nested box', async () => {
     api.fetchLoraUpdateVersionsRecord.mockResolvedValue(makeRecord({
       versions: [makeVersion({ versionId: 101, isInLibrary: false, fileCount: 1 })],
     }))
@@ -643,10 +643,20 @@ describe('RichVersionsPanel F02/F03', () => {
     expect(wrapper.findAll('[data-testid="rich-version-row"]')).toHaveLength(0)
     const empty = wrapper.get('[data-testid="rich-versions-empty"]')
     expect(empty.classes()).toContain('border-dashed')
+    expect(empty.text()).toContain('No versions match the current base model filter.')
     await wrapper.get('[data-testid="versions-show-all"]').trigger('click')
     await settle()
     expect(wrapper.get('[data-testid="versions-filter-all"]').attributes('aria-pressed')).toBe('true')
     expect(wrapper.findAll('[data-testid="rich-version-row"]')).toHaveLength(1)
+  })
+
+  it('shows no-version-history copy (not filter copy) when the model has no versions at all', async () => {
+    api.fetchLoraUpdateVersionsRecord.mockResolvedValue(makeRecord({ versions: [] }))
+    const wrapper = await mountPanel()
+    const empty = wrapper.get('[data-testid="rich-versions-empty"]')
+    expect(empty.text()).toContain('No version history available for this model yet.')
+    expect(empty.text()).not.toContain('No versions match')
+    expect(document.body.querySelector('[data-testid="versions-show-all"]')).toBeNull()
   })
 
   it('deletes a local file after confirm, offers Undo toast, and restores on undo', async () => {
@@ -683,12 +693,15 @@ describe('RichVersionsPanel F02/F03', () => {
     )
     await mountPanel()
     expect(q<HTMLVideoElement>('version-thumb-video').tagName).toBe('VIDEO')
+    expect(q('version-thumb-video').getAttribute('src')).toBe(
+      'https://cdn.example.test/preview.mp4#t=0.001',
+    )
     q('version-thumb-video').dispatchEvent(new Event('error'))
     await settle()
     expect(q('version-thumb-placeholder')).toBeTruthy()
   })
 
-  it('renders host-aware CivitAI icon link on every row and year + formatFileSize meta', async () => {
+  it('renders host-aware Civitai icon link on every row and year + formatFileSize meta', async () => {
     api.fetchLoraUpdateVersionsRecord.mockResolvedValue(makeRecord({
       versions: [
         makeVersion({
@@ -873,6 +886,32 @@ describe('RichVersionsPanel F02/F03', () => {
     await settle()
     const afterIgnore = wrapper.emitted('update-availability')!
     expect(afterIgnore[afterIgnore.length - 1]).toEqual([true])
+  })
+
+  it('invalidates list and updates-count caches on ignore even when model-level hasUpdate is unchanged', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } })
+    const invalidateSpy = vi.spyOn(queryClient, 'invalidateQueries').mockResolvedValue(undefined)
+    // Keep model-level hasUpdate true (e.g. another base still has updates).
+    api.setModelUpdateIgnored.mockResolvedValueOnce(makeRecord({ hasUpdate: true, shouldIgnore: true }))
+    api.setVersionUpdateIgnored.mockResolvedValueOnce(makeRecord({ hasUpdate: true }))
+
+    const wrapper = await mountPanel(
+      { apiPrefix: 'checkpoints' },
+      { versionGrouping: 'any', queryClient },
+    )
+    invalidateSpy.mockClear()
+
+    await wrapper.get('[data-testid="versions-ignore-model"]').trigger('click')
+    await settle()
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['checkpoints', 'list'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['checkpoints', 'updates-count'] })
+
+    invalidateSpy.mockClear()
+    await wrapper.get('[data-testid="version-more"][data-version-id="102"]').trigger('click')
+    await wrapper.get('[data-testid="version-ignore"][data-version-id="102"]').trigger('click')
+    await settle()
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['checkpoints', 'list'] })
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['checkpoints', 'updates-count'] })
   })
 
   it('emits replacement local file path (preferring same baseModel) on deleted-local', async () => {

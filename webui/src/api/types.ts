@@ -1,4 +1,4 @@
-/** API contract types for the LoRA Library slice. See docs/webui-rewrite/contracts.md. */
+/** API contract types for the LoRA Library slice. */
 
 export type LoraSubtype = 'lora' | 'locon' | 'dora' | (string & {})
 
@@ -52,6 +52,8 @@ export interface LoraModel {
   version_count?: number | null
   quantization?: string | null
   quantization_source?: string | null
+  /** True when the legacy-format badge applies: a pre-1.6 torch checkpoint in ComfyUI plugin mode on PyTorch 2.16+. */
+  legacy_format?: boolean
   source_platform?: string
   source_url?: string
   source_model_id?: string
@@ -114,6 +116,14 @@ export interface SettingsResponse {
   messages?: unknown[]
 }
 
+export interface LlmProviderProfile {
+  id: string
+  name: string
+  api_base: string
+  model_list_url?: string
+  model_list_auth?: boolean
+}
+
 export interface AppSettings {
   language?: string
   dismissed_banners?: string[]
@@ -138,6 +148,7 @@ export interface AppSettings {
   llm_model?: string
   llm_api_base?: string
   llm_api_key_set?: boolean
+  llm_provider_profiles?: LlmProviderProfile[]
   civitai_api_key_set?: boolean
   huggingface_api_key_set?: boolean
   settings_file?: string
@@ -147,6 +158,7 @@ export interface AppSettings {
   example_images_local_root?: string
   unsorted_fallback_enabled?: boolean
   unsorted_fallback_folder?: string
+  backup_path?: string
   download_filename_templates?: Record<string, unknown> | string
   download_path_templates?: Record<string, unknown> | string
   [key: string]: unknown
@@ -312,6 +324,10 @@ export interface CivitaiImage {
   url: string
   /** Present on custom imports: the short id used by `custom_<id>.<ext>`. */
   id?: string
+  /** Explicit local basename inside the model's example folder (decoupled from index). */
+  localFile?: string
+  /** True for locally retained example images that disappeared from remote `images`. */
+  archivedFromCivitai?: boolean
   nsfwLevel?: number
   width?: number
   height?: number

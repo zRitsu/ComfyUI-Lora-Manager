@@ -70,6 +70,17 @@ describe('TaskDock', () => {
     expect(document.body.querySelector('[data-testid="task-dock-collapsed"]')).toBeNull()
   })
 
+  it('labels a paused-only collapsed dock as paused and hides the running spinner', async () => {
+    const store = useTaskStore(pinia)
+    store.upsert(task('paused-only', { status: 'paused', canPause: true, canCancel: false }))
+    store.setCollapsed(true)
+    mountDock()
+    await settle()
+
+    expect(q('task-dock-collapsed-active').textContent).toContain('Paused')
+    expect(document.body.querySelector('[data-testid="task-dock-collapsed-spinner"]')).toBeNull()
+  })
+
   it('renders a running card with progress bar and Cancel calls store.cancelTask', async () => {
     const store = useTaskStore(pinia)
     store.upsert(task('run-1', { progress: 42, counters: { ok: 4, fail: 1 }, detail: '5 / 10' }))
@@ -362,5 +373,48 @@ describe('TaskDock Batch 3 hierarchy and Bell mutual exclusion', () => {
     await settle()
     expect(store.collapsed).toBe(false)
     expect(ui.taskCenterOpen).toBe(false)
+  })
+})
+
+describe('TaskDock collapse ownership', () => {
+  it('collapses only while the detail overlay is open and restores the previous layout afterward', async () => {
+    const { useUiStore } = await import('@/stores/ui')
+    const ui = useUiStore(pinia)
+    const store = useTaskStore(pinia)
+    store.upsert(task('t1'))
+
+    mountDock()
+    await settle()
+    expect(document.body.querySelector('[data-testid="task-dock"]')).not.toBeNull()
+
+    ui.detailOverlayOpen = true
+    await settle()
+    expect(store.collapsed).toBe(true)
+    expect(store.collapsedByUser).toBe(false)
+    expect(document.body.querySelector('[data-testid="task-dock-collapsed"]')).not.toBeNull()
+
+    ui.detailOverlayOpen = false
+    await settle()
+    expect(store.collapsed).toBe(false)
+    expect(document.body.querySelector('[data-testid="task-dock"]')).not.toBeNull()
+  })
+
+  it('starts a new task expanded when the user never collapsed the dock', async () => {
+    const { useUiStore } = await import('@/stores/ui')
+    const ui = useUiStore(pinia)
+    const store = useTaskStore(pinia)
+    mountDock()
+    await settle()
+
+    // A previous detail overlay session must not leave a sticky collapse behind.
+    ui.detailOverlayOpen = true
+    await settle()
+    ui.detailOverlayOpen = false
+    await settle()
+
+    store.upsert(task('fresh'))
+    await settle()
+    expect(store.collapsed).toBe(false)
+    expect(document.body.querySelector('[data-testid="task-dock"]')).not.toBeNull()
   })
 })

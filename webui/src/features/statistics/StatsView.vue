@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useQueryClient } from '@tanstack/vue-query'
 import { useRoute, useRouter } from 'vue-router'
 import { RefreshCw } from '@lucide/vue'
 import type { ModelScope, StatsTab } from '@/api/stats'
-import { t } from '@/i18n'
+import { i18nState, t } from '@/i18n'
 import OverviewPanel from './OverviewPanel.vue'
 import UsagePanel from './UsagePanel.vue'
 import StoragePanel from './StoragePanel.vue'
@@ -22,6 +22,14 @@ onMounted(() => {
 onBeforeUnmount(() => {
   document.documentElement.classList.remove('lm-stats-stable-gutter')
 })
+
+watch(
+  [() => i18nState.locale, () => i18nState.messages],
+  () => {
+    document.title = `${t('webui.stats.title', {})} · LoRA Manager`
+  },
+  { immediate: true },
+)
 
 function firstString(v: unknown): string {
   if (typeof v === 'string') return v
@@ -96,7 +104,7 @@ const tabs = computed<Array<{ key: StatsTab; label: string }>>(() => [
 ])
 
 const scopeOptions = computed<Array<{ value: ModelScope; label: string }>>(() => [
-  { value: 'all', label: t('webui.stats.scopeAllTypes', {}) },
+  { value: 'all', label: t('webui.stats.scopeTrackedModels', {}) },
   { value: 'lora', label: t('webui.stats.lorasLabel', {}) },
   { value: 'checkpoint', label: t('webui.stats.checkpointsLabel', {}) },
   { value: 'embedding', label: t('webui.stats.embeddingsLabel', {}) },
@@ -117,7 +125,12 @@ async function refreshAll(): Promise<void> {
 <template>
   <div class="mx-auto w-full max-w-[1800px] px-4 pt-4 pb-8 sm:px-5" data-testid="stats-view">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <h1 class="m-0 lm-t-h1 font-semibold tracking-[-0.015em] text-ink-strong">{{ t('webui.stats.title', {}) }}</h1>
+      <div class="min-w-0">
+        <h1 class="m-0 lm-t-h1 font-semibold tracking-[-0.015em] text-ink-strong">{{ t('webui.stats.title', {}) }}</h1>
+        <p class="mt-1 lm-t-label text-muted" data-testid="stats-scope-note">
+          {{ t('webui.stats.scopeNote', {}) }}
+        </p>
+      </div>
       <div class="flex items-center gap-2">
         <label class="sr-only" for="stats-scope-select">{{ t('webui.stats.scopeAria', {}) }}</label>
         <select

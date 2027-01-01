@@ -6,7 +6,12 @@ import { getCardSubtypeBadge, getCivitaiTarget, getDisplayName, getModelMetaPart
 import type { CardCopyKind, CardSendKind } from '../modelLibraryProfile'
 import { fetchExampleImageFiles, fetchLoraMetadata } from '@/api/lora'
 import { blurAmount, nsfwLabelKind, shouldBlurPreview } from '@/lib/nsfw'
-import { FALLBACK_PREVIEW_PATH, isVideoPreviewUrl } from '@/lib/media'
+import {
+  FALLBACK_PREVIEW_PATH,
+  VIDEO_STILL_FRAME_TIME,
+  isVideoPreviewUrl,
+  videoFirstFrameUrl,
+} from '@/lib/media'
 import { runtime } from '@/runtime/adapter'
 import { t } from '@/i18n'
 import ModelPreviewFallback from '@/components/ModelPreviewFallback.vue'
@@ -148,7 +153,7 @@ const sourceAvailable = computed(() => Boolean(sourceTarget.value?.url))
 const sourceLabel = computed(() => {
   const target = sourceTarget.value
   if (!target) return t('modelCard.actions.notAvailableFromCivitai', {})
-  if (target.label === 'CivitAI') return t('modelCard.actions.viewOnCivitai', {})
+  if (target.label === 'Civitai') return t('modelCard.actions.viewOnCivitai', {})
   if (target.label === 'Hugging Face') return t('modelCard.actions.viewOnHuggingFace', {})
   return t('modelCard.actions.viewOnSource', { source: target.label })
 })
@@ -235,6 +240,10 @@ const showVideo = computed(() => isVideoSource.value && !previewFailed.value)
 const usingFallback = computed(() => previewFailed.value || !previewSrc.value)
 const imageSrc = computed(() => (usingFallback.value ? fallbackSrc : previewSrc.value))
 const autoplayVideo = computed(() => Boolean(props.settings?.autoplay_video_previews))
+const videoSrc = computed(() => {
+  if (!previewSrc.value) return ''
+  return autoplayVideo.value ? previewSrc.value : videoFirstFrameUrl(previewSrc.value)
+})
 
 const previewAlt = computed(() =>
   t('webui.card.previewAlt', { name: title.value }),
@@ -337,13 +346,9 @@ function onCardClick(event: MouseEvent): void {
   emitActivate(event)
 }
 
-function onCardKeydown(event: KeyboardEvent): void {
-  // Only the card itself handles Enter/Space; nested buttons keep their native
-  // keyboard activation.
-  if (event.target !== event.currentTarget || event.repeat) return
-  if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return
-  event.preventDefault()
-  event.stopPropagation()
+function onOpenClick(event: MouseEvent): void {
+  if (event.shiftKey) event.preventDefault()
+  blurOnMouseClick(event)
   emitActivate(event)
 }
 
@@ -469,7 +474,7 @@ function onCardMouseLeave(): void {
   if (!el || autoplayVideo.value) return
   try {
     el.pause()
-    el.currentTime = 0
+    el.currentTime = VIDEO_STILL_FRAME_TIME
   } catch {
     // Ignore media state errors during unmount.
   }
@@ -594,7 +599,7 @@ function loadCycleFrames(model: LoraModel, settings: AppSettings): Promise<strin
 
     let civitai = model.civitai || {}
     // List cache entries are lightweight and omit civitai.images — fetch full
-    // CivitAI metadata on hover intent when needed (classic CardPreviewCycler).
+    // Civitai metadata on hover intent when needed (classic CardPreviewCycler).
     // Bind to this card's library prefix so hovering a checkpoint/other card
     // never reads it through the loras endpoint.
     if (!Array.isArray(civitai.images) || civitai.images.length === 0) {
@@ -619,7 +624,10 @@ function loadCycleFrames(model: LoraModel, settings: AppSettings): Promise<strin
       remoteUrls.push(im.url)
     }
     regular.forEach((im, index) => {
-      const hasLocal = localNames.some((name) => new RegExp(`^image_${index}\\.`).test(name))
+      const hasLocal =
+        im.localFile
+          ? localNames.some((name) => name === im.localFile)
+          : !im.archivedFromCivitai && localNames.some((name) => new RegExp(`^image_${index}\\.`).test(name))
       pushRemote(im, hasLocal)
     })
     for (const im of custom) {
@@ -645,7 +653,9 @@ const PREFETCH_DELAY_MS = 200
 const MOTION_WINDOW_MS = 150
 const SETTLE_MOVE_PX = 6
 const EXIT_MOVE_PX = 24
-const CYCLE_CONTROL_SELECTOR = 'button, a, [data-card-control], .lm-card-hover-pill'
+// .lm-card-open spans the whole cover as an activation backdrop, so it is not
+// hover chrome; real controls (pill buttons, links, explicit controls) still pause cycling.
+const CYCLE_CONTROL_SELECTOR = 'button:not(.lm-card-open), a, [data-card-control], .lm-card-hover-pill'
 
 const cycleActive = ref(false)
 const cycleSrc = ref('')
@@ -870,12 +880,13 @@ onBeforeUnmount(() => {
 <template>
   <article
     class="lm-model-card model-card group relative flex min-w-0 cursor-pointer flex-col gap-[6px] select-none"
-    :class="{ 'is-selected': bulkMode && selected, 'is-dragging': cardDragging, 'is-excluded': isExcludedCard }"
+    :class="{
+      'is-selected': bulkMode && selected,
+      'is-dragging': cardDragging,
+      'is-excluded': isExcludedCard,
+      'has-legacy-badge': Boolean(model.legacy_format),
+    }"
     :draggable="draggableCard"
-    role="button"
-    tabindex="0"
-    :aria-label="cardAriaLabel"
-    :aria-pressed="bulkMode ? (selected ? 'true' : 'false') : undefined"
     :data-preview-dropover="previewDragOver ? 'true' : undefined"
     data-testid="model-card"
     :data-file-path="model.file_path"
@@ -885,7 +896,6 @@ onBeforeUnmount(() => {
     :data-update-available="model.update_available ? 'true' : undefined"
     @mousedown="onCardMouseDown"
     @click="onCardClick"
-    @keydown="onCardKeydown"
     @mouseenter="onCardMouseEnter"
     @mouseleave="onCardMouseLeave"
     @dragstart="onCardDragStart"
@@ -906,12 +916,22 @@ onBeforeUnmount(() => {
       @pointermove.passive="onCoverCyclePointerMove"
       @mouseleave="onCoverCycleLeave"
     >
+      <!-- Drawn below scrim/badges/pill so every nested control keeps its own
+           hit target; the whole cover opens details from mouse and keyboard. -->
+      <button
+        v-if="!bulkMode"
+        type="button"
+        class="lm-card-open absolute inset-0 z-[1] rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent"
+        :aria-label="cardAriaLabel"
+        data-testid="card-open"
+        @click="onOpenClick"
+      />
       <video
         v-if="showVideo"
         ref="videoEl"
         class="lm-card-media"
         :class="{ 'is-blurred': blurActive }"
-        :src="previewSrc"
+        :src="videoSrc"
         :style="blurVars"
         :data-blurred="blurActive ? 'true' : undefined"
         muted
@@ -1037,6 +1057,7 @@ onBeforeUnmount(() => {
       >
         <span
           class="lm-card-workflow-chip grid h-[var(--lm-card-chip-h)] w-[var(--lm-card-chip-h)] place-items-center rounded-md border bg-[var(--lm-glass)] backdrop-blur-md transition-colors duration-150"
+          role="img"
           :title="workflowTip"
           :aria-label="workflowTip"
           data-testid="card-workflow-chip"
@@ -1045,7 +1066,7 @@ onBeforeUnmount(() => {
         </span>
       </div>
       <div
-        v-if="!isRecipeCard && (hasVisibleSubtype || model.update_available || isExcludedCard || model.skip_metadata_refresh)"
+        v-if="!isRecipeCard && (hasVisibleSubtype || model.update_available || isExcludedCard || model.skip_metadata_refresh || model.legacy_format)"
         class="lm-card-top-badges absolute left-[10px] top-[10px] z-40 flex items-center gap-1.5 transition-opacity"
         data-slot="top-left"
       >
@@ -1053,7 +1074,7 @@ onBeforeUnmount(() => {
           v-if="isExcludedCard"
           class="rounded-md border border-[#E0A354]/60 bg-[#E0A354] px-[7px] py-1 font-mono lm-t-badge font-semibold uppercase leading-none tracking-[0.06em] text-[#271A08]"
           data-testid="card-excluded-badge"
-        >EXCLUDED</span>
+        >{{ t('webui.library.excludedBadge', {}) }}</span>
         <span
           v-if="hasVisibleSubtype && cardTypeBadge"
           class="lm-card-badge inline-flex items-center rounded-md border border-[var(--lm-glass-border)] bg-[var(--lm-glass)] px-[8px] font-mono lm-t-badge font-medium uppercase leading-none tracking-[0.06em] text-[var(--lm-on-art)] backdrop-blur-md"
@@ -1063,6 +1084,7 @@ onBeforeUnmount(() => {
         <span
           v-if="model.update_available"
           class="lm-card-update inline-flex items-center rounded-[5px] bg-[#E0A354] px-[7px] font-mono lm-t-update font-semibold uppercase leading-none tracking-[0.06em] text-[#271A08]"
+          role="img"
           :title="updateTitle"
           :aria-label="updateTitle"
           data-testid="card-update-chip"
@@ -1070,11 +1092,22 @@ onBeforeUnmount(() => {
         <span
           v-if="model.skip_metadata_refresh"
           class="inline-grid size-[18px] place-items-center rounded-[5px] border border-[#F2B563]/45 bg-[rgba(12,15,19,0.8)] text-[#F2B563]"
+          role="img"
           :title="skipRefreshTitle"
           :aria-label="skipRefreshTitle"
           data-testid="card-skip-refresh-badge"
         >
           <Ban :size="12" :stroke-width="2" aria-hidden="true" />
+        </span>
+        <span
+          v-if="model.legacy_format"
+          class="lm-card-legacy-badge"
+          role="img"
+          :title="t('webui.card.legacyFormatHint', {})"
+          :aria-label="t('webui.card.legacyFormat', {})"
+          data-testid="card-legacy-badge"
+        >
+          <TriangleAlert :size="12" :stroke-width="2" aria-hidden="true" />
         </span>
       </div>
 
@@ -1265,7 +1298,7 @@ onBeforeUnmount(() => {
           v-if="!bulkMode"
           type="button"
           class="lm-card-touch-menu"
-          aria-label="More actions"
+          :aria-label="t('webui.library.moreActions', {})"
           data-testid="card-touch-menu"
           @click.stop="onTouchMenuClick"
         >
@@ -1335,6 +1368,29 @@ onBeforeUnmount(() => {
   height: var(--lm-card-chip-h);
 }
 
+.lm-model-card.has-legacy-badge .lm-card-top-badges > :not(.lm-card-legacy-badge) {
+  transition: opacity 140ms ease;
+}
+
+.lm-card-legacy-badge {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: var(--lm-card-chip-h);
+  height: var(--lm-card-chip-h);
+  border: 1px solid color-mix(in srgb, #f2b563 55%, transparent);
+  border-radius: 6px;
+  background: color-mix(in srgb, #e0a354 16%, rgba(7, 10, 14, 0.78));
+  color: #f6c47c;
+  line-height: 1;
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+
+.lm-card-legacy-badge svg {
+  flex: none;
+}
+
 .lm-card-pill-btn {
   width: var(--lm-card-pill);
   height: var(--lm-card-pill);
@@ -1396,6 +1452,25 @@ onBeforeUnmount(() => {
   /* Must beat the :has(...) cover-hover rule (wrapped in high-specificity :is() by the CSS minifier). */
   opacity: 0 !important;
   pointer-events: none !important;
+}
+
+/* On legacy cards the top-badge row stays mounted on hover: non-legacy badges
+   fade out and the warning icon takes the first slot next to the action pill. */
+.lm-model-card.has-legacy-badge:has(.lm-card-cover:hover, .lm-card-hover-pill:hover) .lm-card-top-badges,
+.lm-model-card.has-legacy-badge:has(.lm-card-hover-pill button:focus-visible) .lm-card-top-badges {
+  opacity: 1;
+}
+
+.lm-model-card.has-legacy-badge:has(.lm-card-cover:hover, .lm-card-hover-pill:hover) .lm-card-top-badges > :not(.lm-card-legacy-badge),
+.lm-model-card.has-legacy-badge:has(.lm-card-hover-pill button:focus-visible) .lm-card-top-badges > :not(.lm-card-legacy-badge) {
+  opacity: 0;
+}
+
+.lm-model-card.has-legacy-badge:has(.lm-card-cover:hover, .lm-card-hover-pill:hover) .lm-card-top-badges > .lm-card-legacy-badge,
+.lm-model-card.has-legacy-badge:has(.lm-card-hover-pill button:focus-visible) .lm-card-top-badges > .lm-card-legacy-badge {
+  position: absolute;
+  left: 0;
+  top: 0;
 }
 
 /* Override global [tabindex]:focus-visible outline on the outer article so keyboard focus

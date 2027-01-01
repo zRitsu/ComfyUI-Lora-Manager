@@ -131,6 +131,78 @@ async def test_get_opened_map_reloads_when_only_ns_mtime_changes(tmp_path, monke
 
 
 @pytest.mark.asyncio
+async def test_refresh_preserves_pending_opens_before_save(tmp_path, monkeypatch):
+    stats, tasks, settings_dir = _prepare(tmp_path, monkeypatch)
+    stats_file = settings_dir / "stats" / RecipeOpenStats.STATS_FILENAME
+    try:
+        stats.record_open("local")
+        stats.record_open("shared")
+        pending = stats.get_opened_map()
+
+        # Another process saves before the debounced writer runs.
+        stats_file.parent.mkdir(parents=True, exist_ok=True)
+        external = {"remote": 100.0, "shared": pending["shared"] + 10.0}
+        stats_file.write_text(json.dumps(external), encoding="utf-8")
+
+        expected = {**pending, **external}
+        assert stats.get_opened_map() == expected
+        assert await stats.save_stats()
+        assert json.loads(stats_file.read_text(encoding="utf-8")) == expected
+    finally:
+        await _finalize(tasks)
+
+
+@pytest.mark.asyncio
+async def test_pending_opens_do_not_resurrect_removed_entries(tmp_path, monkeypatch):
+    stats, tasks, settings_dir = _prepare(tmp_path, monkeypatch)
+    stats_file = settings_dir / "stats" / RecipeOpenStats.STATS_FILENAME
+    try:
+        stats.record_open("kept")
+        await _wait_for_save(stats_file)
+
+        # Another process removes "kept" and adds "remote".
+        previous_ns = stats_file.stat().st_mtime_ns
+        stats_file.write_text(json.dumps({"remote": 100.0}), encoding="utf-8")
+        # Advance the mtime explicitly; Windows can keep the old one.
+        stats_module.os.utime(stats_file, ns=(previous_ns, previous_ns + 1_000_000))
+
+        stats.record_open("local")
+        expected = stats.get_opened_map()
+        assert set(expected) == {"remote", "local"}
+
+        assert await stats.save_stats()
+        saved = json.loads(stats_file.read_text(encoding="utf-8"))
+        assert saved == expected
+        assert "kept" not in saved
+        assert await stats.save_stats() is False
+    finally:
+        await _finalize(tasks)
+
+
+@pytest.mark.asyncio
+async def test_failed_save_keeps_pending_opens(tmp_path, monkeypatch):
+    stats, tasks, settings_dir = _prepare(tmp_path, monkeypatch)
+    stats_file = settings_dir / "stats" / RecipeOpenStats.STATS_FILENAME
+    real_replace = stats_module.os.replace
+    try:
+        stats.record_open("local")
+
+        def fail_replace(*args, **kwargs):
+            raise OSError("disk full")
+
+        monkeypatch.setattr(stats_module.os, "replace", fail_replace)
+        assert await stats.save_stats() is False
+        monkeypatch.setattr(stats_module.os, "replace", real_replace)
+
+        assert await stats.save_stats() is True
+        assert json.loads(stats_file.read_text(encoding="utf-8")) == {
+            "local": stats.get_opened_map()["local"]
+        }
+    finally:
+        await _finalize(tasks)
+
+
+@pytest.mark.asyncio
 async def test_save_merges_entries_written_by_another_process(tmp_path, monkeypatch):
     stats, tasks, settings_dir = _prepare(tmp_path, monkeypatch)
     stats_file = settings_dir / "stats" / RecipeOpenStats.STATS_FILENAME

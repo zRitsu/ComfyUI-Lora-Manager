@@ -2,9 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { FolderPlus, LoaderCircle, X } from '@lucide/vue'
 import type { FolderNode } from '@/api/types'
-import { type ResolveFolderCandidate } from '@/api/lora'
-import { createModelApi } from '@/api/modelApi'
 import { t } from '@/i18n'
+import { readStorage, writeStorage } from '@/runtime/theme'
 import FolderTree from '@/components/FolderTree.vue'
 import { libraryPluralNoun } from '../libraryNounCopy'
 
@@ -54,25 +53,35 @@ const emit = defineEmits<{
 
 }>()
 
-const modelApi = createModelApi(props.apiPrefix)
 const dialogEl = ref<HTMLElement | null>(null)
 const rootSelectEl = ref<HTMLSelectElement | null>(null)
+const folderTreeRef = ref<InstanceType<typeof FolderTree> | null>(null)
 const pendingNewRel = ref('')
 
 const selectedRoot = ref('')
 const selectedRel = ref('')
-const resolvedAbsTarget = ref('')
-const resolvedRel = ref('')
-const resolvingTarget = ref(false)
-let resolveSeq = 0
-let internalRootChange: string | null = null
 const useDefaultPath = ref(false)
+const USE_DEFAULT_PATH_KEY_PREFIX = 'use_default_path_'
+
+/** Read the classic UI preference (`lora_manager_use_default_path_<pageType>`). */
+function readStoredUseDefaultPath(prefix: string): boolean | null {
+  const raw = readStorage(`${USE_DEFAULT_PATH_KEY_PREFIX}${prefix}`)
+  if (raw === null) return null
+  const normalized = raw.trim().toLowerCase()
+  if (normalized === 'true' || normalized === '1') return true
+  if (normalized === 'false' || normalized === '0') return false
+  return null
+}
 const expanded = ref<Set<string>>(new Set())
 const showNewFolder = ref(false)
 const newFolderDraft = ref('')
 const newFolderError = ref('')
 
 const cleanBase = computed(() => normalizeSlashes(selectedRoot.value).replace(/\/+$/, ''))
+const selectedRootName = computed(() => {
+  const clean = cleanBase.value
+  return clean.split('/').pop() || clean
+})
 const cleanRel = computed(() => normalizeSlashes(selectedRel.value).replace(/^\/+|\/+$/g, ''))
 const targetPath = computed(() => {
   const base = cleanBase.value
@@ -80,29 +89,23 @@ const targetPath = computed(() => {
   if (useDefaultPath.value) return base
   const rel = cleanRel.value
   if (!rel) return base
-  if (resolvedRel.value === rel && resolvedAbsTarget.value) return resolvedAbsTarget.value
   return `${base}/${rel}`
 })
 const destPathSegments = computed(() => (targetPath.value || '—').split('/'))
 
+const typeLabel = computed(() => props.itemLabel || libraryPluralNoun(props.apiPrefix))
 const titleText = computed(() => {
-  const type = props.itemLabel || libraryPluralNoun(props.apiPrefix)
   return props.count > 1
-    ? t('webui.library.moveTitleManyItems', { count: props.count, type })
+    ? t('webui.library.moveTitleManyItems', { count: props.count, type: typeLabel.value })
     : t('loras.contextMenu.moveToFolder', {})
 })
 
 watch(
   [() => props.roots, () => props.defaultRoot, () => props.tree],
-  ([roots, defaultRoot, tree]) => {
+  ([roots, defaultRoot]) => {
     if (!props.open) return
     if (!selectedRoot.value || !roots.includes(selectedRoot.value)) {
       selectedRoot.value = defaultRoot && roots.includes(defaultRoot) ? defaultRoot : roots[0] || ''
-    }
-    if (tree.length) {
-      const next = new Set(expanded.value)
-      for (const node of tree) next.add(node.path)
-      expanded.value = next
     }
   },
 )
@@ -116,9 +119,11 @@ watch(
         ? props.defaultRoot
         : props.roots[0] || ''
     selectedRel.value = ''
-    resetResolution()
-    useDefaultPath.value = props.apiPrefix === 'recipes' ? false : props.useDefaultPathInitial
-    expanded.value = new Set(props.tree.map((node) => node.path))
+    const storedUseDefaultPath =
+      props.apiPrefix === 'recipes' ? null : readStoredUseDefaultPath(props.apiPrefix)
+    useDefaultPath.value =
+      props.apiPrefix === 'recipes' ? false : (storedUseDefaultPath ?? props.useDefaultPathInitial)
+    expanded.value = new Set()
     showNewFolder.value = false
     newFolderDraft.value = ''
     newFolderError.value = ''
@@ -131,95 +136,22 @@ watch(
   { immediate: true },
 )
 
-watch(useDefaultPath, (enabled) => {
-  if (enabled) {
-    resetResolution()
-  } else if (cleanRel.value) {
-    void resolveSelectedFolder()
+function toggleUseDefaultPath(): void {
+  if (props.busy) return
+  const next = !useDefaultPath.value
+  useDefaultPath.value = next
+  if (props.apiPrefix !== 'recipes') {
+    writeStorage(`${USE_DEFAULT_PATH_KEY_PREFIX}${props.apiPrefix}`, String(next))
   }
-})
-
-watch(selectedRoot, (root) => {
-  if (internalRootChange !== null) {
-    const isInternal = root === internalRootChange
-    internalRootChange = null
-    if (isInternal) return
-  }
-  if (props.open && cleanRel.value && !useDefaultPath.value) void resolveSelectedFolder()
-})
+}
 
 function normalizeSlashes(path: string): string {
   return path.replace(/\\/g, '/')
 }
 
-function stripTrailingSlashes(path: string): string {
-  return path.replace(/\/+$/, '')
-}
-
-function resetResolution(): void {
-  resolveSeq += 1
-  resolvedAbsTarget.value = ''
-  resolvedRel.value = ''
-  resolvingTarget.value = false
-}
-
-function candidateUnderRoot(candidate: ResolveFolderCandidate, root: string): boolean {
-  const cleanRoot = stripTrailingSlashes(normalizeSlashes(root))
-  if (!cleanRoot) return false
-  const candidateRoot = candidate.root ? stripTrailingSlashes(normalizeSlashes(candidate.root)) : ''
-  if (candidateRoot && candidateRoot === cleanRoot) return true
-  const folderPath = stripTrailingSlashes(normalizeSlashes(candidate.folder_path || ''))
-  return folderPath === cleanRoot || folderPath.startsWith(`${cleanRoot}/`)
-}
-
-function rootForCandidate(candidate: ResolveFolderCandidate, rel: string): string {
-  if (candidate.root) return stripTrailingSlashes(normalizeSlashes(candidate.root))
-  const folderPath = stripTrailingSlashes(normalizeSlashes(candidate.folder_path || ''))
-  const suffix = `/${rel}`
-  return folderPath.endsWith(suffix) ? folderPath.slice(0, -suffix.length) : ''
-}
-
-async function resolveSelectedFolder(): Promise<void> {
-  const rel = cleanRel.value
-  if (!props.open || !rel || useDefaultPath.value || !selectedRoot.value) {
-    resetResolution()
-    return
-  }
-  const seq = ++resolveSeq
-  resolvedAbsTarget.value = ''
-  resolvedRel.value = ''
-  resolvingTarget.value = true
-  try {
-    const response = await modelApi.resolveFolder(rel)
-    if (seq !== resolveSeq || !props.open || cleanRel.value !== rel || useDefaultPath.value) return
-    const candidates = (Array.isArray(response?.candidates) ? response.candidates : []).filter(
-      (candidate): candidate is ResolveFolderCandidate =>
-        Boolean(candidate && candidate.is_symlink !== true && candidate.folder_path),
-    )
-    const underCurrentRoot = candidates.find((candidate) => candidateUnderRoot(candidate, selectedRoot.value))
-    if (!underCurrentRoot && props.roots.length === 1) return
-    const chosen = underCurrentRoot || candidates[0]
-    if (!chosen) return
-    resolvedAbsTarget.value = stripTrailingSlashes(normalizeSlashes(chosen.folder_path))
-    resolvedRel.value = rel
-    if (!underCurrentRoot) {
-      const nextRoot = rootForCandidate(chosen, rel)
-      if (nextRoot && nextRoot !== selectedRoot.value && props.roots.includes(nextRoot)) {
-        internalRootChange = nextRoot
-        selectedRoot.value = nextRoot
-      }
-    }
-  } catch {
-    // Keep the <selectedRoot>/<rel> fallback when resolution fails.
-  } finally {
-    if (seq === resolveSeq) resolvingTarget.value = false
-  }
-}
-
 function selectFolder(path: string): void {
   if (props.busy || useDefaultPath.value) return
   selectedRel.value = path
-  void resolveSelectedFolder()
 }
 
 function closeNewFolder(): void {
@@ -258,19 +190,20 @@ function onCreateFolder(): void {
 
 watch(
   () => [props.createBusy, props.createError] as const,
-  ([busy, err]) => {
+  async ([busy, err]) => {
     if (busy || !pendingNewRel.value) return
     if (err) {
       newFolderError.value = err
       return
     }
-    resolvedAbsTarget.value = ''
-    resolvedRel.value = ''
-    selectedRel.value = pendingNewRel.value
+    const createdRel = pendingNewRel.value
+    selectedRel.value = createdRel
     pendingNewRel.value = ''
     showNewFolder.value = false
     newFolderDraft.value = ''
     newFolderError.value = ''
+    await nextTick()
+    folderTreeRef.value?.reveal(createdRel)
   },
 )
 
@@ -298,7 +231,7 @@ function onOverlayClick(event: MouseEvent): void {
 }
 
 function onSubmit(): void {
-  if (props.busy || resolvingTarget.value || !targetPath.value) return
+  if (props.busy || !targetPath.value) return
   emit('move', {
     targetPath: targetPath.value,
     useDefaultPaths: useDefaultPath.value,
@@ -341,7 +274,6 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
-  resolveSeq += 1
   window.removeEventListener('keydown', onKeydown, true)
 })
 </script>
@@ -381,34 +313,30 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
-        <div v-if="apiPrefix !== 'recipes'" class="mt-4 flex items-center justify-between gap-3 rounded-xl border border-line bg-surface-2 px-3 py-2.5">
-          <div>
-            <p class="lm-t-label font-medium text-ink-strong">
-              {{ t('modals.download.useDefaultPath', {}) }}
-            </p>
-            <p class="lm-t-label text-muted">
-              {{ t('webui.library.moveUseDefaultPathHint', {}) }}
-            </p>
-          </div>
+        <div v-if="apiPrefix !== 'recipes'" class="mt-4 flex items-center justify-between gap-3 py-0.5">
+          <span class="lm-t-label font-medium text-ink-soft">
+            {{ t('modals.download.useDefaultPath', {}) }}
+          </span>
           <button
             type="button"
             role="switch"
             :aria-checked="useDefaultPath ? 'true' : 'false'"
+            :aria-label="t('modals.download.useDefaultPath', {})"
             :disabled="busy"
-            class="relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-45"
-            :class="useDefaultPath ? 'bg-accent' : 'bg-line-strong'"
+            class="relative h-[17px] w-[30px] flex-none rounded-full transition-colors disabled:opacity-45"
+            :class="useDefaultPath ? 'bg-accent' : 'border border-line-strong bg-surface-3'"
             data-testid="move-use-default"
-            @click="useDefaultPath = !useDefaultPath"
+            @click="toggleUseDefaultPath"
           >
             <span
-              class="size-4 rounded-full bg-white shadow transition-transform"
-              :class="useDefaultPath ? 'translate-x-[18px]' : 'translate-x-[2px]'"
+              class="absolute left-[2px] top-1/2 size-[13px] -translate-y-1/2 rounded-full bg-white transition-transform"
+              :class="useDefaultPath ? 'translate-x-[13px]' : 'translate-x-0'"
             />
           </button>
         </div>
 
         <div class="mt-4">
-          <label for="move-root-select-el" class="mb-1.5 block lm-t-label font-medium text-muted">
+          <label for="move-root-select-el" class="mb-1.5 block lm-t-label font-medium text-ink-soft">
             {{ t('webui.library.moveRootLabel', {}) }}
           </label>
           <select
@@ -425,28 +353,30 @@ onBeforeUnmount(() => {
 
         <div class="mt-3">
           <div class="mb-1.5 flex items-center justify-between">
-            <span class="lm-t-label font-medium text-muted">
+            <span class="lm-t-label font-medium text-ink-soft">
               {{ t('webui.library.moveFolderLabel', {}) }}
             </span>
             <button
               type="button"
-              class="inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-0.5 lm-t-label text-ink-soft transition-colors hover:bg-hover disabled:pointer-events-none disabled:opacity-45"
+              class="grid size-[26px] place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink disabled:pointer-events-none disabled:opacity-45"
+              :aria-label="t('sidebar.createFolder', {})"
+              :title="t('sidebar.createFolder', {})"
               :disabled="useDefaultPath || busy || !selectedRoot"
               data-testid="move-new-folder-toggle"
               @click="toggleNewFolder"
             >
-              <FolderPlus :size="12" :stroke-width="2" aria-hidden="true" />
-              {{ t('sidebar.createFolder', {}) }}
+              <FolderPlus :size="14" :stroke-width="1.8" aria-hidden="true" />
             </button>
           </div>
 
           <div data-testid="move-folder-tree" :class="{ 'opacity-50': useDefaultPath }">
             <FolderTree
+              ref="folderTreeRef"
               :nodes="tree"
               :selected-path="selectedRel"
               :expanded="expanded"
               :disabled="useDefaultPath || busy"
-              :root-label="t('webui.library.moveTreeRoot', {})"
+              :root-label="selectedRootName"
               root-test-id="move-tree-root"
               node-test-id="move-tree-node"
               expand-test-id="move-tree-expand"
@@ -475,8 +405,8 @@ onBeforeUnmount(() => {
           </p>
         </div>
 
-        <div class="mt-4 rounded-lg bg-surface-2 px-3 py-2">
-          <span class="mb-0.5 block lm-t-label text-muted">{{ t('webui.library.moveTarget', {}) }}</span>
+        <div class="mt-4 rounded-lg border border-line bg-surface px-3 py-2.5">
+          <span class="mb-0.5 block lm-t-label text-ink-soft">{{ t('webui.library.moveTarget', {}) }}</span>
           <code class="block break-words font-mono lm-t-label leading-relaxed text-ink-soft" data-testid="move-target-preview"><template v-for="(seg, i) in destPathSegments" :key="i"><span v-if="i > 0">/<wbr></span>{{ seg }}</template></code>
         </div>
 
@@ -493,12 +423,12 @@ onBeforeUnmount(() => {
           <button
             type="button"
             class="inline-flex h-[34px] items-center gap-1.5 rounded-lg bg-accent px-3.5 lm-t-label font-semibold text-accent-ink transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-45"
-            :disabled="busy || resolvingTarget || !targetPath"
+            :disabled="busy || !targetPath"
             data-testid="move-submit"
             @click="onSubmit"
           >
-            <LoaderCircle v-if="busy || resolvingTarget" :size="14" :stroke-width="1.8" class="animate-spin" aria-hidden="true" />
-            {{ count > 1 ? t('webui.library.moveSubmitMany', { count }) : t('common.actions.move', {}) }}
+            <LoaderCircle v-if="busy" :size="14" :stroke-width="1.8" class="animate-spin" aria-hidden="true" />
+            {{ count > 1 ? t('webui.library.moveSubmitMany', { count, type: typeLabel }) : t('common.actions.move', {}) }}
           </button>
         </div>
       </div>

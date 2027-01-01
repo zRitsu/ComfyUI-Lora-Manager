@@ -22,7 +22,7 @@ import {
   cycleTriState,
   filtersToClassicShape,
   presetEntryToPatch,
-  readLoraPresets,
+  readFilterPresets,
   removePresetEntry,
   supportsModelTypeFilters,
   toggleTriTagArrays,
@@ -102,7 +102,7 @@ const ADVANCED_LICENSE_LABELS: Record<string, LicenseItemSpec> = {
     labelKey: 'header.filter.generationServices',
     fallback: 'Generation Services',
     tooltipKey: 'header.filter.generationServicesTooltip',
-    tooltipFallback: 'Allow offering the model through CivitAI or other generation services',
+    tooltipFallback: 'Allow offering the model through Civitai or other generation services',
   },
   merges: {
     key: 'merges',
@@ -143,7 +143,7 @@ let tagRequestSeq = 0
 // Presets
 const PRESET_INLINE_LIMIT = 3
 const activePreset = ref<string>(readStorage(activePresetStorageKey) || '')
-const presets = computed(() => readLoraPresets(ui.settings))
+const presets = computed(() => readFilterPresets(ui.settings, props.apiPrefix))
 const presetLastUsed = ref<Record<string, number>>(readPresetLastUsedMap())
 const presetInputOpen = ref(false)
 const presetNameDraft = ref('')
@@ -545,7 +545,7 @@ async function submitPresetSave(): Promise<void> {
       createdAt: Date.now(),
     }
     const nextList = upsertPresetEntry(presets.value, entry)
-    const nextSetting = buildFilterPresetsSetting(ui.settings, nextList)
+    const nextSetting = buildFilterPresetsSetting(ui.settings, props.apiPrefix, nextList)
     await saveAppSettings({ filter_presets: nextSetting })
     ui.settings.filter_presets = nextSetting
     presetInputOpen.value = false
@@ -598,7 +598,7 @@ function onDocumentClick(event: MouseEvent): void {
 async function deletePreset(name: string): Promise<void> {
   try {
     const nextList = removePresetEntry(presets.value, name)
-    const nextSetting = buildFilterPresetsSetting(ui.settings, nextList)
+    const nextSetting = buildFilterPresetsSetting(ui.settings, props.apiPrefix, nextList)
     await saveAppSettings({ filter_presets: nextSetting })
     ui.settings.filter_presets = nextSetting
     if (activePreset.value === name) clearActivePreset()
@@ -936,7 +936,7 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <p v-if="!displayedBaseModels.length" data-testid="filter-base-empty" class="py-1 lm-t-label text-muted">
-          {{ t('header.filter.noBaseModelMatches', {}) }}
+          {{ baseQuery.trim() ? t('header.filter.noBaseModelMatches', {}) : t('header.filter.noBaseModelsAvailable', {}) }}
         </p>
       </section>
 

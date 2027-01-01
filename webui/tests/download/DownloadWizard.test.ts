@@ -310,7 +310,10 @@ describe('DownloadWizard', () => {
     expect(maybe('dl-routing-kind')).toBeNull()
     expect(q('dl-target-preview').textContent).toContain('/models/loras')
     expect(maybe('dl-subfolder-input')).toBeNull()
+    expect(document.body.querySelector('[data-testid="dl-tree-folder"][data-rel="style/test"]')).toBeNull()
 
+    bySelector<HTMLButtonElement>('[data-testid="dl-tree-expand"][data-path="style"]').click()
+    await nextTick()
     bySelector<HTMLButtonElement>('[data-testid="dl-tree-folder"][data-rel="style/test"]').click()
     await settle()
     expect(q('dl-target-preview').textContent).toContain('/models/loras/style/test')
@@ -353,6 +356,8 @@ describe('DownloadWizard', () => {
     const rootSelect = q<HTMLSelectElement>('dl-root-select')
     rootSelect.value = '/models/loras2'
     rootSelect.dispatchEvent(new Event('change', { bubbles: true }))
+    bySelector<HTMLButtonElement>('[data-testid="dl-tree-expand"][data-path="Flux"]').click()
+    await nextTick()
     bySelector<HTMLButtonElement>('[data-testid="dl-tree-folder"][data-rel="Flux/style"]').click()
     await settle()
 
@@ -374,7 +379,7 @@ describe('DownloadWizard', () => {
     })
   })
 
-  it('resolves direct CivitAI download URLs via version endpoint', async () => {
+  it('resolves direct Civitai download URLs via version endpoint', async () => {
     vi.mocked(fetchCivitaiVersionById).mockResolvedValue({
       ...singleFileVersion,
       id: 777,
@@ -431,12 +436,12 @@ describe('DownloadWizard', () => {
   })
 
   it('closes on Escape while open and shows error state when version loading fails', async () => {
-    vi.mocked(fetchCivitaiVersionsWithSource).mockRejectedValue(new Error('CivitAI unavailable'))
+    vi.mocked(fetchCivitaiVersionsWithSource).mockRejectedValue(new Error('Civitai unavailable'))
     await mountOpenWizard('https://civitai.com/models/42')
     clickTestId('dl-next')
     await settle()
 
-    expect(q('dl-review-error').textContent).toContain('CivitAI unavailable')
+    expect(q('dl-review-error').textContent).toContain('Civitai unavailable')
     expect(q<HTMLButtonElement>('dl-next').disabled).toBe(true)
 
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))

@@ -47,7 +47,7 @@ import { stripLoraTags } from '@/api/workflow'
 import { blurAmount, NSFW_LEVELS, nsfwBadgeLabel, shouldBlurPreview } from '@/lib/nsfw'
 import { copyText as writeClipboard } from '@/lib/clipboard'
 import { buildCivitaiUrl, civitaiHostFromSettings } from '@/lib/civitaiUrl'
-import { isVideoPreviewUrl } from '@/lib/media'
+import { isVideoPreviewUrl, videoFirstFrameUrl } from '@/lib/media'
 import { normalizeBaseModelValue } from '@/lib/baseModel'
 import { runtime } from '@/runtime/adapter'
 import { t } from '@/i18n'
@@ -227,7 +227,15 @@ const blurStyle = computed(() => (effectiveBlur.value ? { '--lm-blur-px': `${blu
 const imageUrl = computed(() =>
   recipe.value?.file_url ? runtime.mediaUrl(recipe.value.file_url) : runtime.assetUrl('images/no-preview.png'),
 )
+const previewImageFailed = ref(false)
+watch(
+  [() => props.recipeId, () => recipe.value?.file_url],
+  () => {
+    previewImageFailed.value = false
+  },
+)
 const hasPreviewImage = computed(() => {
+  if (previewImageFailed.value) return false
   const raw = String(recipe.value?.file_url || '').trim()
   return Boolean(raw) && !raw.toLowerCase().includes('no-preview.png')
 })
@@ -996,13 +1004,6 @@ function onLocalRowClick(kind: 'loras' | 'checkpoints', entry: { inLibrary?: boo
   openLocalModelDetail(kind, entry)
 }
 
-function onLocalRowKeydown(kind: 'loras' | 'checkpoints', entry: { inLibrary?: boolean; localPath?: string }, event: KeyboardEvent): void {
-  if (event.target !== event.currentTarget) return
-  if (event.key !== 'Enter' && event.key !== ' ') return
-  event.preventDefault()
-  openLocalModelDetail(kind, entry)
-}
-
 async function onLocalModelToggleFavorite(filePath: string, next: boolean): Promise<void> {
   if (localModelFavoritePending.value || !localModelDetail.value) return
   const resourceKind = localModelDetail.value.resourceKind
@@ -1225,7 +1226,7 @@ const menuIconClass = 'text-[var(--lm-menu-icon)]'
 const menuContentClass =
   'z-[145] w-[224px] rounded-xl border-[var(--lm-menu-border)] bg-[var(--lm-menu-bg)] p-1.5 shadow-[var(--lm-menu-shadow)]'
 const iconActionClass =
-  'grid h-8 w-8 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink disabled:opacity-40 lg:h-7 lg:w-7'
+  'grid h-8 w-8 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40 lg:h-7 lg:w-7'
 const rowTextBtnClass =
   'inline-flex h-7 flex-none items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors disabled:opacity-50'
 </script>
@@ -1305,7 +1306,7 @@ const rowTextBtnClass =
               <video
                 v-if="isVideo"
                 class="lm-detail-media"
-                :src="imageUrl"
+                :src="videoFirstFrameUrl(imageUrl)"
                 controls
                 loop
                 playsinline
@@ -1322,6 +1323,7 @@ const rowTextBtnClass =
                 draggable="false"
                 loading="eager"
                 data-testid="recipe-detail-image"
+                @error="previewImageFailed = true"
               />
               <ModelPreviewFallback
                 v-else
@@ -1421,7 +1423,6 @@ const rowTextBtnClass =
                       type="button"
                       class="inline-flex h-10 items-center gap-1.5 rounded-lg border border-line-strong bg-surface-2 px-2.5 text-ink-soft transition-colors hover:border-line-bright hover:bg-hover hover:text-ink lg:h-8"
                       :title="t('webui.recipes.contentRatingLabel', {})"
-                      :aria-label="t('webui.recipes.contentRatingLabel', {})"
                       aria-haspopup="menu"
                       data-testid="recipe-rating-select"
                     >
@@ -1641,8 +1642,14 @@ const rowTextBtnClass =
                   <button
                     type="button"
                     class="inline-flex h-[36px] items-center gap-1.5 rounded-l-lg bg-accent px-3.5 text-xs font-semibold text-accent-ink transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60"
-                    :disabled="!stats.nonExcluded"
-                    :title="stats.nonExcluded ? t('webui.recipes.sendRecipe', {}) : t('recipes.loraStatus.none', {})"
+                    :disabled="!stats.nonExcluded || actions.standalone.value"
+                    :title="
+                      actions.standalone.value
+                        ? t('webui.recipes.standaloneDisabledTip', {})
+                        : stats.nonExcluded
+                          ? t('webui.recipes.sendRecipe', {})
+                          : t('recipes.loraStatus.none', {})
+                    "
                     data-testid="recipe-detail-send-primary"
                     @click="(e) => actions.sendRecipeSyntax(props.recipeId, 'append', e)"
                   >
@@ -1654,9 +1661,9 @@ const rowTextBtnClass =
                       <button
                         type="button"
                         class="grid h-[36px] w-8 place-items-center rounded-r-lg border-l border-accent-ink/20 bg-accent text-accent-ink transition-colors hover:bg-accent-strong focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-60"
-                        :disabled="!stats.nonExcluded"
+                        :disabled="!stats.nonExcluded || actions.standalone.value"
                         :aria-label="t('uiHelpers.nodeSelector.append', {})"
-                        :title="t('webui.recipes.sendRecipe', {})"
+                        :title="actions.standalone.value ? t('webui.recipes.standaloneDisabledTip', {}) : t('webui.recipes.sendRecipe', {})"
                         data-testid="recipe-detail-send-caret"
                       >
                         <ChevronDown :size="14" :stroke-width="1.8" aria-hidden="true" />
@@ -1828,9 +1835,9 @@ const rowTextBtnClass =
                   <button
                     type="button"
                     :class="iconActionClass"
-                    :disabled="!paramsItems.length"
+                    :disabled="!paramsItems.length || actions.standalone.value"
                     :aria-label="t('webui.detail.sendParamsToWorkflow', {})"
-                    :title="t('webui.detail.sendParamsToWorkflow', {})"
+                    :title="actions.standalone.value ? t('webui.recipes.standaloneDisabledTip', {}) : t('webui.detail.sendParamsToWorkflow', {})"
                     data-testid="recipe-params-send"
                     @click="(e) => actions.sendGenParams(recipe?.gen_params, e)"
                   >
@@ -1856,9 +1863,9 @@ const rowTextBtnClass =
                     <button
                       type="button"
                       :class="iconActionClass"
-                      :disabled="!promptCopyText.trim()"
+                      :disabled="!promptCopyText.trim() || actions.standalone.value"
                       :aria-label="t('webui.detail.sendPromptToWorkflow', {})"
-                      :title="t('webui.detail.sendPromptToWorkflow', {})"
+                      :title="actions.standalone.value ? t('webui.recipes.standaloneDisabledTip', {}) : t('webui.detail.sendPromptToWorkflow', {})"
                       data-testid="recipe-prompt-send"
                       @click="(e) => actions.sendPromptText(promptCopyText, false, e)"
                     >
@@ -1942,9 +1949,9 @@ const rowTextBtnClass =
                     <button
                       type="button"
                       :class="iconActionClass"
-                      :disabled="!negativeCopyText.trim()"
+                      :disabled="!negativeCopyText.trim() || actions.standalone.value"
                       :aria-label="t('webui.detail.sendNegativePromptToWorkflow', {})"
-                      :title="t('webui.detail.sendNegativePromptToWorkflow', {})"
+                      :title="actions.standalone.value ? t('webui.recipes.standaloneDisabledTip', {}) : t('webui.detail.sendNegativePromptToWorkflow', {})"
                       data-testid="recipe-negative-send"
                       @click="(e) => actions.sendPromptText(negativeCopyText, true, e)"
                     >
@@ -2060,15 +2067,19 @@ const rowTextBtnClass =
                   <!-- Checkpoint -->
                   <div v-if="recipe.checkpoint">
                     <div
-                      class="flex min-h-[50px] items-center gap-2.5 px-3.5 py-2"
+                      class="recipe-resource-row relative flex min-h-[50px] items-center gap-2.5 px-3.5 py-2"
                       :class="isLocalRowNavigable(recipe.checkpoint) ? 'cursor-pointer transition-colors hover:bg-hover/40' : ''"
-                      :role="isLocalRowNavigable(recipe.checkpoint) ? 'button' : undefined"
-                      :tabindex="isLocalRowNavigable(recipe.checkpoint) ? 0 : undefined"
-                      :aria-label="isLocalRowNavigable(recipe.checkpoint) ? t('recipes.resources.openCheckpointDetails', { name: checkpointDisplayName(recipe.checkpoint) }) : undefined"
                       data-testid="recipe-resource-checkpoint"
                       @click="onLocalRowClick('checkpoints', recipe.checkpoint, $event)"
-                      @keydown="onLocalRowKeydown('checkpoints', recipe.checkpoint, $event)"
                     >
+                      <button
+                        v-if="isLocalRowNavigable(recipe.checkpoint)"
+                        type="button"
+                        class="recipe-resource-open absolute inset-0 rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+                        :aria-label="t('recipes.resources.openCheckpointDetails', { name: checkpointDisplayName(recipe.checkpoint) })"
+                        data-testid="recipe-resource-checkpoint-open"
+                        @click.stop="openLocalModelDetail('checkpoints', recipe.checkpoint)"
+                      />
                       <span class="grid size-8 flex-none place-items-center rounded-md bg-surface-2 text-muted">
                         <Workflow :size="14" :stroke-width="1.8" aria-hidden="true" />
                       </span>
@@ -2081,7 +2092,7 @@ const rowTextBtnClass =
                           :href="civitaiResourceUrl(recipe.checkpoint) || undefined"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="flex-none rounded p-0.5 text-subtle transition-colors hover:bg-hover hover:text-accent"
+                          class="grid size-6 flex-none place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-accent"
                           :title="t('recipes.resources.viewOnCivitai', {})"
                           :aria-label="t('recipes.resources.viewOnCivitai', {})"
                           data-testid="recipe-checkpoint-civitai-link"
@@ -2113,8 +2124,9 @@ const rowTextBtnClass =
                         <button
                           v-if="recipe.checkpoint.inLibrary && recipe.checkpoint.localPath"
                           type="button"
-                          class="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink"
-                          :title="t('recipes.actions.sendCheckpoint', {})"
+                          class="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                          :disabled="actions.standalone.value"
+                          :title="actions.standalone.value ? t('webui.recipes.standaloneDisabledTip', {}) : t('recipes.actions.sendCheckpoint', {})"
                           :aria-label="t('recipes.actions.sendCheckpoint', {})"
                           data-testid="recipe-checkpoint-send"
                           @click.stop="actions.sendCheckpointToWorkflow(recipe.checkpoint, $event)"
@@ -2216,19 +2228,23 @@ const rowTextBtnClass =
                   <!-- LoRAs -->
                   <div v-for="(lora, idx) in recipe.loras || []" :key="`${idx}-${lora.file_name || lora.name}`">
                     <div
-                      class="flex min-h-[50px] items-center gap-2.5 px-3.5 py-2"
+                      class="recipe-resource-row relative flex min-h-[50px] items-center gap-2.5 px-3.5 py-2"
                       :class="[lora.exclude ? 'opacity-60' : '', isLocalRowNavigable(lora) ? 'cursor-pointer transition-colors hover:bg-hover/40' : '']"
-                      :role="isLocalRowNavigable(lora) ? 'button' : undefined"
-                      :tabindex="isLocalRowNavigable(lora) ? 0 : undefined"
-                      :aria-label="isLocalRowNavigable(lora) ? t('recipes.resources.openLoraDetails', { name: loraDisplayName(lora) }) : undefined"
                       data-testid="recipe-resource-lora"
                       @click="onLocalRowClick('loras', lora, $event)"
-                      @keydown="onLocalRowKeydown('loras', lora, $event)"
                     >
+                      <button
+                        v-if="isLocalRowNavigable(lora)"
+                        type="button"
+                        class="recipe-resource-open absolute inset-0 rounded-[10px] outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-inset"
+                        :aria-label="t('recipes.resources.openLoraDetails', { name: loraDisplayName(lora) })"
+                        data-testid="recipe-resource-lora-open"
+                        @click.stop="openLocalModelDetail('loras', lora)"
+                      />
                       <template v-if="lora.preview_url && !failedLoraPreviews.has(lora.preview_url)">
                         <video
                           v-if="isVideoPreviewUrl(lora.preview_url)"
-                          :src="runtime.mediaUrl(lora.preview_url)"
+                          :src="videoFirstFrameUrl(runtime.mediaUrl(lora.preview_url))"
                           class="size-8 flex-none rounded-md border border-line object-cover"
                           muted
                           playsinline
@@ -2258,7 +2274,7 @@ const rowTextBtnClass =
                           :href="civitaiResourceUrl(lora) || undefined"
                           target="_blank"
                           rel="noopener noreferrer"
-                          class="flex-none rounded p-0.5 text-subtle transition-colors hover:bg-hover hover:text-accent"
+                          class="grid size-6 flex-none place-items-center rounded text-subtle transition-colors hover:bg-hover hover:text-accent"
                           :title="t('recipes.resources.viewOnCivitai', {})"
                           :aria-label="t('recipes.resources.viewOnCivitai', {})"
                           data-testid="recipe-lora-civitai-link"
@@ -2297,9 +2313,10 @@ const rowTextBtnClass =
                         <template v-if="lora.inLibrary && !lora.exclude">
                           <button
                             type="button"
-                            class="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink"
+                            class="grid size-7 place-items-center rounded-md text-subtle transition-colors hover:bg-hover hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                            :disabled="actions.standalone.value"
                             :aria-label="t('recipes.resources.sendLoraTooltip', {})"
-                            :title="t('recipes.resources.sendLoraTooltip', {})"
+                            :title="actions.standalone.value ? t('webui.recipes.standaloneDisabledTip', {}) : t('recipes.resources.sendLoraTooltip', {})"
                             data-testid="recipe-lora-row-send"
                             @click.stop="actions.sendSingleLoraToken(props.recipeId, idx)"
                           >
@@ -2428,7 +2445,7 @@ const rowTextBtnClass =
                     type="button"
                     class="lm-t-micro inline-flex min-w-0 max-w-[68%] items-center gap-1.5 rounded px-1 py-0.5 font-mono text-subtle transition-colors hover:bg-hover hover:text-accent"
                     :title="folderLocationLabel"
-                    :aria-label="t('recipes.modal.actions.openFileLocation', {})"
+                    :aria-label="`${t('recipes.modal.actions.openFileLocation', {})}: ${folderLocationLabel}`"
                     :disabled="locationBusy"
                     data-testid="recipe-open-location"
                     @click="onOpenLocation"
@@ -2517,3 +2534,16 @@ const rowTextBtnClass =
     />
   </Teleport>
 </template>
+
+<style scoped>
+/* Row content stays above the full-row open button so nested controls and
+   text selection work exactly as before without nesting interactive roles. */
+.recipe-resource-row > :not(.recipe-resource-open) {
+  position: relative;
+  z-index: 2;
+}
+
+.recipe-resource-open {
+  z-index: 1;
+}
+</style>

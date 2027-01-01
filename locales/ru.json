@@ -99,11 +99,11 @@
         "steps": {
             "fetch": {
                 "title": "Получить метаданные моделей",
-                "content": "Нажмите кнопку <strong>Получить</strong>, чтобы загрузить метаданные моделей и изображения превью с CivitAI."
+                "content": "Нажмите кнопку <strong>Получить</strong>, чтобы загрузить метаданные моделей и изображения превью с Civitai."
             },
             "download": {
                 "title": "Загрузить новые модели",
-                "content": "Используйте кнопку <strong>Загрузить</strong> для скачивания моделей напрямую по URL CivitAI."
+                "content": "Используйте кнопку <strong>Загрузить</strong> для скачивания моделей напрямую по URL Civitai."
             },
             "bulk": {
                 "title": "Массовые операции",
@@ -148,8 +148,8 @@
             "addToFavorites": "Добавить в избранное",
             "moreActions": "Другие действия",
             "removeFromFavorites": "Удалить из избранного",
-            "viewOnCivitai": "Посмотреть на CivitAI",
-            "notAvailableFromCivitai": "Недоступно на CivitAI",
+            "viewOnCivitai": "Посмотреть на Civitai",
+            "notAvailableFromCivitai": "Недоступно на Civitai",
             "viewOnHuggingFace": "Открыть Hugging Face",
             "viewOnSource": "Открыть {source}",
             "sendToWorkflow": "Отправить в ComfyUI (Клик: Добавить, Shift+Клик: Заменить)",
@@ -186,7 +186,7 @@
         "exampleImages": {
             "checkError": "Ошибка проверки примеров изображений",
             "missingHash": "Отсутствует хеш модели.",
-            "noRemoteImagesAvailable": "Нет удаленных примеров изображений для этой модели на CivitAI"
+            "noRemoteImagesAvailable": "Нет удаленных примеров изображений для этой модели на Civitai"
         },
         "badges": {
             "update": "Обновление",
@@ -199,6 +199,8 @@
         "footer": {
             "versionCount": "{count} версий",
             "viewAllVersions": "Показать все локальные версии",
+            "legacyFormat": "Устаревший формат",
+            "legacyFormatHint": "Устаревший формат: старый PyTorch Checkpoint без ZIP. PyTorch 2.16 и новее больше не загружают его с weights_only=True, а ComfyUI использует именно этот режим. Щёлкните правой кнопкой, чтобы преобразовать.",
             "quantManual": "Задано вручную — пересвязывание и повторное сканирование его не изменят",
             "quantResetAuto": "Сбросить на «Авто»"
         }
@@ -308,7 +310,7 @@
             "sellModel": "Продажа модели",
             "sellModelTooltip": "Разрешить продажу самой модели или созданных на её основе объединений",
             "generationServices": "Сервисы генерации",
-            "generationServicesTooltip": "Разрешить предоставление модели через CivitAI или другие сервисы генерации",
+            "generationServicesTooltip": "Разрешить предоставление модели через Civitai или другие сервисы генерации",
             "createMerges": "Создание объединений",
             "createMergesTooltip": "Разрешить совместное использование моделей, созданных объединением этой модели с другими",
             "mergeRelicense": "Другие права для объединений",
@@ -317,6 +319,7 @@
             "tagSearchPlaceholder": "Поиск тегов...",
             "noTagMatches": "Нет тегов, соответствующих текущему поиску.",
             "autoTags": "Авто-теги",
+            "noBaseModelsAvailable": "Нет доступных базовых моделей.",
             "noBaseModelMatches": "Нет базовых моделей, соответствующих текущему поиску.",
             "clearAll": "Очистить все фильтры",
             "any": "Любой",
@@ -374,11 +377,13 @@
     },
     "settings": {
         "webuiUiMode": {
-            "help": "Выберите между новым интерфейсом (Beta) и классическим интерфейсом. Переключение перезагружает страницу LoRA."
+            "help": "Страница будет перезагружена. Действует только в этом браузере.",
+            "switchDiscardTitle": "Перейти на классический интерфейс?",
+            "switchDiscardAccept": "Отменить и перейти"
         },
-        "civitaiApiKey": "Ключ API CivitAI",
-        "civitaiApiKeyPlaceholder": "Введите ваш ключ API CivitAI",
-        "civitaiApiKeyHelp": "Используется для аутентификации при загрузке моделей с CivitAI",
+        "civitaiApiKey": "Ключ API Civitai",
+        "civitaiApiKeyPlaceholder": "Введите ваш ключ API Civitai",
+        "civitaiApiKeyHelp": "Используется для аутентификации при загрузке моделей с Civitai",
         "civitaiApiKeyConfigured": "Настроен",
         "civitaiApiKeyNotConfigured": "Не настроен",
         "civitaiApiKeySet": "Настроить",
@@ -389,8 +394,8 @@
         "huggingfaceApiKeyNotConfigured": "Не настроен",
         "huggingfaceApiKeySet": "Настроить",
         "civitaiHost": {
-            "label": "Хост CivitAI",
-            "help": "Выберите, какой сайт CivitAI будет открываться при использовании ссылок «View on CivitAI».",
+            "label": "Хост Civitai",
+            "help": "Выберите, какой сайт Civitai будет открываться при использовании ссылок «View on Civitai».",
             "options": {
                 "com": "civitai.com (только SFW)",
                 "red": "civitai.red (без ограничений)"
@@ -412,15 +417,15 @@
         "aria2HelpLink": "Узнайте, как настроить сервер загрузки aria2",
         "unknownBaseModelRouting": {
             "label": "Маршрутизация неизвестных базовых моделей",
-            "help": "Определяет, куда отправляются загрузки Checkpoint, когда CivitAI сообщает базовую модель, которая не является ни известным Checkpoint (SD 1.x/2.x/3.x, SDXL, Pony, Illustrious, NoobAI), ни известной диффузионной моделью. Новые диффузионные архитектуры появляются часто, поэтому маршрутизация их в диффузионные модели обычно правильная.",
+            "help": "Определяет, куда отправляются загрузки Checkpoint, когда Civitai сообщает базовую модель, которая не является ни известным Checkpoint (SD 1.x/2.x/3.x, SDXL, Pony, Illustrious, NoobAI), ни известной диффузионной моделью. Новые диффузионные архитектуры появляются часто, поэтому маршрутизация их в диффузионные модели обычно правильная.",
             "options": {
                 "diffusionModel": "Диффузионные модели",
                 "checkpoint": "Checkpoints"
             }
         },
         "civitaiHostBanner": {
-            "title": "Доступна настройка хоста CivitAI",
-            "content": "Теперь CivitAI использует civitai.com для контента SFW и civitai.red для контента без ограничений. В настройках можно изменить, какой сайт открывать по умолчанию.",
+            "title": "Доступна настройка хоста Civitai",
+            "content": "Теперь Civitai использует civitai.com для контента SFW и civitai.red для контента без ограничений. В настройках можно изменить, какой сайт открывать по умолчанию.",
             "openSettings": "Открыть настройки"
         },
         "openSettingsFileLocation": {
@@ -562,6 +567,9 @@
             "autoEnabledHelp": "Создаёт локальный снимок раз в день и хранит последние снимки согласно политике хранения.",
             "retention": "Количество хранения",
             "retentionHelp": "Сколько автоматических снимков сохранять перед удалением старых.",
+            "folder": "Папка резервных копий",
+            "folderPlaceholder": "По умолчанию (папка настроек/backups)",
+            "folderHelp": "Где хранятся снимки резервных копий. Введите путь к папке или оставьте поле пустым, чтобы использовать расположение по умолчанию рядом с settings.json. Существующие снимки останутся в старой папке при изменении этого параметра.",
             "management": "Управление резервными копиями",
             "managementHelp": "Экспортируйте текущее состояние пользователя или восстановите его из архива резервной копии.",
             "scopeHelp": "Резервная копия включает ваши настройки, историю загрузок и состояние обновлений моделей. Файлы моделей и пересоздаваемые кэши не входят.",
@@ -643,7 +651,7 @@
         },
         "layoutSettings": {
             "groupByModel": "Группировать по модели",
-            "groupByModelHelp": "При включении отображается только последняя версия каждой модели CivitAI в виде одной карточки. Старые версии скрыты.",
+            "groupByModelHelp": "При включении отображается только последняя версия каждой модели Civitai в виде одной карточки. Старые версии скрыты.",
             "stickyControls": "Держать панель действий видимой",
             "stickyControlsHelp": "При включении панель действий (Обновить, Загрузить и т. д.) остаётся закреплённой вверху при прокрутке вместе с навигацией по папкам.",
             "displayDensity": "Плотность отображения",
@@ -720,7 +728,7 @@
             "enableOtherModels": "Управление другими моделями",
             "enableOtherModelsHelp": "Если выключено, папки VAE / Upscaler / Text Encoder / CLIP Vision / ControlNet не сканируются, страница «Другие модели» остаётся отключённой, а эти типы моделей нельзя загрузить.",
             "enableWorkflows": "Управление workflow",
-            "enableWorkflowsHelp": "Если выключено, папка библиотеки workflow не сканируется, страница Workflows остаётся отключённой, а ресурсы Workflow с CivitAI нельзя связать или скачать.",
+            "enableWorkflowsHelp": "Если выключено, папка библиотеки workflow не сканируется, страница Workflows остаётся отключённой, а ресурсы Workflow с Civitai нельзя связать или скачать.",
             "enableWildcards": "Управление ресурсами вайлдкардов",
             "enableWildcardsHelp": "Если выключено, папка библиотеки вайлдкардов не сканируется, а страница «Вайлдкарды» остаётся отключённой. Существующие ручные вайлдкарды и активированные ресурсы продолжают работать.",
             "wildcardFolder": "Папка библиотеки вайлдкардов",
@@ -844,7 +852,7 @@
         },
         "downloadPathTemplates": {
             "title": "Шаблоны путей загрузки",
-            "help": "Настройте структуру папок для разных типов моделей при загрузке с CivitAI.",
+            "help": "Настройте структуру папок для разных типов моделей при загрузке с Civitai.",
             "availablePlaceholders": "Доступные заполнители:",
             "templateOptions": {
                 "flatStructure": "Плоская структура",
@@ -899,7 +907,7 @@
         "exampleImages": {
             "downloadLocation": "Место загрузки",
             "downloadLocationPlaceholder": "Введите путь к папке для примеров изображений",
-            "downloadLocationHelp": "Введите путь к папке, где будут сохраняться примеры изображений с CivitAI",
+            "downloadLocationHelp": "Введите путь к папке, где будут сохраняться примеры изображений с Civitai",
             "autoDownload": "Автозагрузка примеров изображений",
             "autoDownloadHelp": "Автоматически загружать примеры изображений для моделей, у которых их нет (требует настройки места загрузки)",
             "openMode": "Действие открытия примеров изображений",
@@ -939,7 +947,7 @@
             "help": "Если включено, у моделей, для которых доступны только платные обновления, не будет отображаться значок «Доступно обновление»"
         },
         "priceTracking": {
-            "help": "Публичный API CivitAI не публикует цены за скачивание, поэтому они читаются со страницы модели — один дополнительный запрос на каждую платную модель, обновление с интервалом ниже. Цены показываются только для версий, которых у вас ещё нет.",
+            "help": "Публичный API Civitai не публикует цены за скачивание, поэтому они читаются со страницы модели — один дополнительный запрос на каждую платную модель, обновление с интервалом ниже. Цены показываются только для версий, которых у вас ещё нет.",
             "enabled": "Показывать цены за скачивание платных версий",
             "enabledHelp": "Читает цену за скачивание со страницы модели, чтобы платные версии и версии с ранним доступом показывали стоимость и дату окончания раннего доступа",
             "refreshHours": "Интервал обновления цен (часы)",
@@ -947,7 +955,7 @@
         },
         "licenseIcons": {
             "useNewStyle": "Использовать обновлённые значки лицензии",
-            "useNewStyleHelp": "Отображать разрешения лицензии с цветными индикаторами (новый стиль) или только значки ограничений (классический стиль). Соответствует текущему дизайну CivitAI."
+            "useNewStyleHelp": "Отображать разрешения лицензии с цветными индикаторами (новый стиль) или только значки ограничений (классический стиль). Соответствует текущему дизайну Civitai."
         },
         "misc": {
             "includeTriggerWords": "Включать триггерные слова в синтаксис LoRA",
@@ -961,7 +969,7 @@
         },
         "metadataArchive": {
             "enableArchiveDb": "Включить архив метаданных",
-            "enableArchiveDbHelp": "Использовать локальную базу данных для доступа к метаданным моделей, удалённых с CivitAI.",
+            "enableArchiveDbHelp": "Использовать локальную базу данных для доступа к метаданным моделей, удалённых с Civitai.",
             "status": "Статус",
             "statusAvailable": "Доступно",
             "statusUnavailable": "Недоступно",
@@ -983,13 +991,13 @@
             "completed": "Завершено",
             "downloadComplete": "Загрузка успешно завершена",
             "enableCivarchiveApi": "Включить CivArchive API как источник метаданных",
-            "enableCivarchiveApiHelp": "При включении CivArchive API используется как резервный источник метаданных моделей (например, для моделей, удалённых с CivitAI). Отключите, чтобы полностью избежать ограничений скорости CivArchive.",
+            "enableCivarchiveApiHelp": "При включении CivArchive API используется как резервный источник метаданных моделей (например, для моделей, удалённых с Civitai). Отключите, чтобы полностью избежать ограничений скорости CivArchive.",
             "enableOpenmodeldbApi": "Включить OpenModelDB как источник метаданных",
-            "enableOpenmodeldbApiHelp": "При включении метаданные Upscaler также ищутся в каталоге OpenModelDB (openmodeldb.info), если у CivitAI нет записи. Каталог кэшируется локально и обновляется ежедневно.",
+            "enableOpenmodeldbApiHelp": "При включении метаданные Upscaler также ищутся в каталоге OpenModelDB (openmodeldb.info), если у Civitai нет записи. Каталог кэшируется локально и обновляется ежедневно.",
             "providerOrder": "Порядок резервных источников метаданных",
-            "providerOrderHelp": "CivitAI API всегда проверяется первым. Выберите порядок остальных источников при поиске метаданных.",
-            "providerOrderCivitaiArchiveSqlite": "CivitAI → CivArchive → Archive DB",
-            "providerOrderCivitaiSqliteArchive": "CivitAI → Archive DB → CivArchive"
+            "providerOrderHelp": "Civitai API всегда проверяется первым. Выберите порядок остальных источников при поиске метаданных.",
+            "providerOrderCivitaiArchiveSqlite": "Civitai → CivArchive → Archive DB",
+            "providerOrderCivitaiSqliteArchive": "Civitai → Archive DB → CivArchive"
         },
         "sidecarStorage": {
             "mode": "Режим хранения sidecar-файлов",
@@ -1049,7 +1057,6 @@
                 "deepseek": "DeepSeek",
                 "groq": "Groq",
                 "openrouter": "OpenRouter",
-                "trustedrouter": "TrustedRouter",
                 "google": "Gemini",
                 "opencode-go": "OpenCode Go",
                 "custom": "Пользовательский (совместимый с OpenAI)"
@@ -1065,7 +1072,25 @@
             "apiKeySet": "Настроить",
             "model": "Модель",
             "modelHelp": "Имя модели для использования (например, deepseek-v4-flash, gemini-2.5-flash, gemma4:12b). Проверьте доступные модели у вашего поставщика.",
-            "modelPlaceholder": "Выберите модель..."
+            "modelPlaceholder": "Выберите модель...",
+            "profiles": {
+                "title": "Пользовательские пресеты поставщиков",
+                "help": "Сохраните любой совместимый с OpenAI эндпоинт как именованный пресет поставщика. Сохранённые пресеты появляются в списке поставщиков и сохраняют собственный базовый URL и необязательный список моделей.",
+                "empty": "Пользовательских пресетов поставщиков пока нет.",
+                "add": "Добавить пресет",
+                "edit": "Изменить",
+                "save": "Сохранить пресет",
+                "name": "Название",
+                "namePlaceholder": "Мой шлюз",
+                "apiBase": "Базовый URL",
+                "apiBasePlaceholder": "https://api.example.com/v1",
+                "modelListUrl": "URL списка моделей (необязательно)",
+                "modelListUrlPlaceholder": "https://api.example.com/v1/models",
+                "modelListUrlHelp": "Эндпоинт /models в стиле OpenAI для подсказки имён моделей. Оставьте пустым, чтобы вводить имена моделей вручную.",
+                "modelListAuth": "Отправлять API-ключ при загрузке списка моделей",
+                "invalid": "Введите название и действительный базовый URL http(s).",
+                "invalidModelListUrl": "URL списка моделей должен начинаться с http:// или https://."
+            }
         }
     },
     "loras": {
@@ -1111,7 +1136,7 @@
                 "rootModels": "{count} модел(ей)"
             },
             "fetch": {
-                "title": "Получить метаданные с CivitAI",
+                "title": "Получить метаданные с Civitai",
                 "action": "Получить"
             },
             "download": {
@@ -1184,11 +1209,11 @@
             "enrichHfAgent": "Обогатить метаданные с помощью ИИ"
         },
         "contextMenu": {
-            "refreshMetadata": "Обновить данные CivitAI",
+            "refreshMetadata": "Обновить данные Civitai",
             "checkUpdates": "Проверить обновления",
             "editPrecision": "Редактировать точность",
             "linkModel": "Связать модель",
-            "linkCivitai": "Пересвязать с CivitAI",
+            "linkCivitai": "Пересвязать с Civitai",
             "linkModelSource": "Связать с источником модели",
             "copySyntax": "Копировать синтаксис LoRA",
             "copyFilename": "Копировать имя файла модели",
@@ -1202,6 +1227,7 @@
             "reprocessExamples": "Обработать всё заново",
             "replacePreview": "Заменить превью",
             "setContentRating": "Установить рейтинг контента",
+            "convertLegacy": "Преобразовать в safetensors",
             "moveToFolder": "Переместить в папку",
             "rematchMetadata": "Сопоставить с локальными моделями",
             "reimportMetadata": "Переимпортировать из источника",
@@ -1292,7 +1318,7 @@
             "inLibraryTooltip": "Эта модель есть в вашей локальной библиотеке",
             "notInLibraryTooltip": "Этой модели нет в вашей библиотеке",
             "deletedTooltip": "Этот LoRA был удалён из источника и больше недоступен для скачивания",
-            "hashInvalidTooltip": "Этот хеш LoRA не удаётся распознать на CivitAI - возможно, модель была обновлена",
+            "hashInvalidTooltip": "Этот хеш LoRA не удаётся распознать на Civitai - возможно, модель была обновлена",
             "noLorasAssociated": "С этим рецептом не связаны LoRA",
             "noLorasWhyToggle": "Почему нет LoRA?",
             "noLorasImportMethod": "Способ импорта",
@@ -1309,7 +1335,7 @@
             },
             "noLorasReasons": {
                 "no_loras_used": "Метаданные генерации полны и не содержат ссылок на LoRA.",
-                "api_meta_no_lora_resources": "Исходный API не вернул данные о ресурсах LoRA для этого изображения. LoRA, отображаемые на странице CivitAI, могут поступать из внутренних данных, которые публичный API не раскрывает.",
+                "api_meta_no_lora_resources": "Исходный API не вернул данные о ресурсах LoRA для этого изображения. LoRA, отображаемые на странице Civitai, могут поступать из внутренних данных, которые публичный API не раскрывает.",
                 "api_meta_missing": "Исходный API не вернул метаданные генерации для этого изображения.",
                 "no_embedded_metadata": "Изображение не содержит встроенных метаданных генерации, поэтому восстановить информацию о LoRA невозможно.",
                 "workflow_metadata_limited": "Встроенные метаданные изображения представляют собой Workflow ComfyUI; извлечение информации о LoRA из Workflow ограничено.",
@@ -1343,11 +1369,11 @@
             "undoReconnect": "Отменить",
             "undoReconnectTooltip": "Восстановить привязку, которая была у записи до переподключения",
             "undoReconnectTooltipNamed": "Восстановить {name} (привязка до переподключения)",
-            "viewOnCivitai": "Открыть на CivitAI",
+            "viewOnCivitai": "Открыть на Civitai",
             "openLoraDetails": "Открыть {name} в библиотеке LoRA",
             "openCheckpointDetails": "Открыть {name} в библиотеке моделей",
             "checkpointDeletedTooltip": "Этот чекпойнт был удалён из источника и больше не может быть скачан - переподключите его к локальной модели",
-            "checkpointHashInvalidTooltip": "Хеш этого чекпойнта не удаётся разрешить на CivitAI - возможно, модель была обновлена",
+            "checkpointHashInvalidTooltip": "Хеш этого чекпойнта не удаётся разрешить на Civitai - возможно, модель была обновлена",
             "reconnectCheckpoint": "Переподключить",
             "reconnectCheckpointTooltip": "Переподключить к локальному чекпойнту",
             "checkpointReconnectInstructions": "Введите имя чекпойнта для переподключения:",
@@ -1391,7 +1417,7 @@
                 "downloadingLoras": "Загрузка LoRAs...",
                 "savingRecipe": "Сохранение рецепта...",
                 "startingDownload": "Начало загрузки LoRA {current}/{total}",
-                "deletedFromCivitai": "Удалено с CivitAI",
+                "deletedFromCivitai": "Удалено с Civitai",
                 "inLibrary": "В библиотеке",
                 "notInLibrary": "Не в библиотеке",
                 "earlyAccessRequired": "Для загрузки этой LoRA требуется платный ранний доступ.",
@@ -1565,7 +1591,7 @@
         "title": "Другие модели",
         "disabled": {
             "title": "Управление другими моделями отключено",
-            "description": "Включите, чтобы сканировать и управлять файлами VAE, Upscaler, Text Encoder, CLIP Vision и ControlNet, а также загружать их с CivitAI.",
+            "description": "Включите, чтобы сканировать и управлять файлами VAE, Upscaler, Text Encoder, CLIP Vision и ControlNet, а также загружать их с Civitai.",
             "enableButton": "Включить другие модели",
             "hint": "Вы сможете изменить управляемые типы моделей позже в разделе «Настройки > Библиотека».",
             "enableFailed": "Не удалось включить другие модели",
@@ -1707,7 +1733,7 @@
             }
         },
         "relink": {
-            "success": "Workflow успешно пересвязан с CivitAI",
+            "success": "Workflow успешно пересвязан с Civitai",
             "civArchiveSuccess": "Workflow успешно пересвязан через CivitArchive"
         },
         "sendToComfy": {
@@ -1733,7 +1759,7 @@
         },
         "disabled": {
             "title": "Управление workflow отключено",
-            "description": "Включите, чтобы сканировать и управлять файлами workflow ComfyUI, сохранять их метаданные и превью CivitAI и отправлять их в работающий граф ComfyUI.",
+            "description": "Включите, чтобы сканировать и управлять файлами workflow ComfyUI, сохранять их метаданные и превью Civitai и отправлять их в работающий граф ComfyUI.",
             "enableButton": "Включить Workflows",
             "hint": "Вы сможете снова отключить эту функцию позже в разделе «Настройки > Библиотека».",
             "enableFailed": "Не удалось включить Workflows"
@@ -2063,7 +2089,7 @@
             "titleWithType": "Скачать {type} по URL",
             "civitaiUrl": "URL модели:",
             "placeholder": "https://civitai.com/models/...",
-            "urlHint": "Введите один URL CivitAI, CivArchive, Hugging Face или ModelScope в каждой строке. Поддерживает несколько URL для пакетной загрузки.",
+            "urlHint": "Введите один URL Civitai, CivArchive, Hugging Face или ModelScope в каждой строке. Поддерживает несколько URL для пакетной загрузки.",
             "selectHfFiles": "Выберите файл(ы) для загрузки из этого репозитория:",
             "selectAll": "Выбрать все",
             "fetchingRepoFiles": "Получение файлов репозитория...",
@@ -2108,7 +2134,7 @@
                 "noVersions": "Нет доступных версий для этой модели",
                 "linkedFileNotFound": "Файл {fileId} не найден в запрошенной версии модели.",
                 "linkedFileNotWeightFile": "Файл {fileId} не является загружаемым файлом модели.",
-                "mixedSources": "Нельзя смешивать URL-адреса CivitAI и Hugging Face / ModelScope в одном пакете.",
+                "mixedSources": "Нельзя смешивать URL-адреса Civitai и Hugging Face / ModelScope в одном пакете.",
                 "noModelFiles": "В этом репозитории не найдено файлов моделей."
             },
             "status": {
@@ -2296,7 +2322,7 @@
             "title": "Локальные примеры изображений",
             "message": "Локальные примеры изображений для этой модели не найдены. Варианты просмотра:",
             "downloadOption": {
-                "title": "Скачать с CivitAI",
+                "title": "Скачать с Civitai",
                 "description": "Сохранить удаленные примеры локально для использования офлайн и более быстрой загрузки"
             },
             "importOption": {
@@ -2328,7 +2354,7 @@
             "confirmAction": "Сохранить и связать"
         },
         "relinkCivitai": {
-            "title": "Пересвязать с CivitAI",
+            "title": "Пересвязать с Civitai",
             "warning": "Предупреждение:",
             "warningText": "Это потенциально разрушительная операция. Пересвязывание:",
             "warningList": {
@@ -2337,10 +2363,10 @@
                 "unintendedConsequences": "Может иметь другие непредвиденные последствия"
             },
             "proceedText": "Продолжайте только если вы уверены, что это то, что вам нужно.",
-            "urlLabel": "URL модели CivitAI:",
+            "urlLabel": "URL модели Civitai:",
             "urlPlaceholder": "https://civitai.com/models/12345/model-name?modelVersionId=67890 или https://civitai.red/models/12345/model-name?modelVersionId=67890",
             "helpText": {
-                "title": "Вставьте любой URL модели CivitAI или CivitArchive. Поддерживаемые форматы:",
+                "title": "Вставьте любой URL модели Civitai или CivitArchive. Поддерживаемые форматы:",
                 "format1": "https://civitai.com/models/12345",
                 "format2": "https://civitai.com/models/12345?modelVersionId=67890",
                 "format3": "https://civitai.com/models/12345/model-name?modelVersionId=67890",
@@ -2356,8 +2382,8 @@
                 "editBaseModel": "Редактировать базовую модель",
                 "editVersionName": "Редактировать название версии",
                 "editPrecision": "Редактировать точность",
-                "viewOnCivitai": "Посмотреть на CivitAI",
-                "viewOnCivitaiText": "Посмотреть на CivitAI",
+                "viewOnCivitai": "Посмотреть на Civitai",
+                "viewOnCivitaiText": "Посмотреть на Civitai",
                 "viewOnHuggingFace": "Открыть Hugging Face",
                 "viewOnHuggingFaceText": "Открыть Hugging Face",
                 "viewCreatorProfile": "Посмотреть профиль создателя",
@@ -2550,7 +2576,7 @@
             },
             "license": {
                 "noImageSell": "Продажа сгенерированных изображений запрещена",
-                "noRentCivit": "Генерация через CivitAI запрещена",
+                "noRentCivit": "Генерация через Civitai запрещена",
                 "noRent": "Сервисы генерации запрещены",
                 "noSell": "Продажа моделей запрещена",
                 "creditRequired": "Требуется указание авторства",
@@ -2622,7 +2648,7 @@
                     "newer": "Более новая версия",
                     "newerTooltip": "Эта версия новее вашей последней локальной версии",
                     "earlyAccess": "Ранний доступ",
-                    "earlyAccessTooltip": "Для этой версии сейчас требуется ранний доступ CivitAI",
+                    "earlyAccessTooltip": "Для этой версии сейчас требуется ранний доступ Civitai",
                     "paid": "Платная",
                     "paidTooltip": "Скачивание этой версии платное",
                     "priceSaleTooltip": "Со скидкой, обычно {list} Buzz",
@@ -2632,23 +2658,23 @@
                     "ignored": "Игнорируется",
                     "ignoredTooltip": "Уведомления об обновлениях для этой версии отключены",
                     "onSiteOnly": "Только на Сайте",
-                    "onSiteOnlyTooltip": "Эта версия доступна только для генерации на сайте CivitAI",
+                    "onSiteOnlyTooltip": "Эта версия доступна только для генерации на сайте Civitai",
                     "earlyAccessTooltipUntil": "Ранний доступ до {date}, после этого скачивание бесплатно"
                 },
                 "actions": {
                     "download": "Скачать",
                     "downloadTooltip": "Скачать эту версию",
                     "downloadChooseFilesTooltip": "Выбрать файлы для скачивания",
-                    "downloadEarlyAccessTooltip": "Скачать эту версию раннего доступа с CivitAI",
-                    "downloadPaidTooltip": "Скачать эту платную версию с CivitAI",
-                    "downloadNotAllowedTooltip": "Эта версия доступна только для генерации на сайте CivitAI",
+                    "downloadEarlyAccessTooltip": "Скачать эту версию раннего доступа с Civitai",
+                    "downloadPaidTooltip": "Скачать эту платную версию с Civitai",
+                    "downloadNotAllowedTooltip": "Эта версия доступна только для генерации на сайте Civitai",
                     "delete": "Удалить",
                     "deleteTooltip": "Удалить эту локальную версию",
                     "ignore": "Игнорировать",
                     "unignore": "Перестать игнорировать",
                     "ignoreTooltip": "Игнорировать уведомления об обновлениях для этой версии",
                     "unignoreTooltip": "Возобновить уведомления об обновлениях для этой версии",
-                    "viewVersionOnCivitai": "Посмотреть версию на CivitAI",
+                    "viewVersionOnCivitai": "Посмотреть версию на Civitai",
                     "earlyAccessTooltip": "Требуется покупка раннего доступа",
                     "resumeModelUpdates": "Возобновить обновления для этой модели",
                     "ignoreModelUpdates": "Игнорировать обновления для этой модели",
@@ -2669,7 +2695,7 @@
                 },
                 "empty": "Для этой модели пока нет истории версий.",
                 "error": "Не удалось загрузить версии.",
-                "missingModelId": "У этой модели отсутствует идентификатор модели CivitAI.",
+                "missingModelId": "У этой модели отсутствует идентификатор модели Civitai.",
                 "sourceGroupInfo": "Это группа моделей {source}. Откройте библиотеку, чтобы увидеть все версии в сетке.",
                 "confirm": {
                     "delete": "Удалить эту версию из библиотеки?"
@@ -2699,7 +2725,7 @@
             "downloadCsv": "Скачать CSV",
             "columnModelName": "Имя модели",
             "columnError": "Ошибка",
-            "rateLimitedNotice": "Получение прервано: достигнут лимит запросов у поставщика метаданных. Повторно запустите «Получить метаданные с CivitAI» позже, чтобы повторить оставшиеся модели.",
+            "rateLimitedNotice": "Получение прервано: достигнут лимит запросов у поставщика метаданных. Повторно запустите «Получить метаданные с Civitai» позже, чтобы повторить оставшиеся модели.",
             "providerCooldownNotice": "Пропущено {count} модел(ей), так как для CivArchive временно действует лимит запросов. Они остаются в очереди и будут повторно обработаны при следующем получении."
         },
         "downloadBatchSummary": {
@@ -2765,14 +2791,14 @@
         "tips": {
             "title": "Советы и хитрости",
             "civitai": {
-                "title": "Интеграция с CivitAI",
-                "description": "Подключите ваш аккаунт CivitAI: Перейдите в Аватар профиля → Настройки → API ключи → Добавить API ключ, затем вставьте его в настройки Lora Manager.",
-                "alt": "Настройка API CivitAI"
+                "title": "Интеграция с Civitai",
+                "description": "Подключите ваш аккаунт Civitai: Перейдите в Аватар профиля → Настройки → API ключи → Добавить API ключ, затем вставьте его в настройки Lora Manager.",
+                "alt": "Настройка API Civitai"
             },
             "download": {
                 "title": "Легкая загрузка",
-                "description": "Используйте URL CivitAI для быстрой загрузки и установки новых моделей.",
-                "alt": "Загрузка с CivitAI"
+                "description": "Используйте URL Civitai для быстрой загрузки и установки новых моделей.",
+                "alt": "Загрузка с Civitai"
             },
             "recipes": {
                 "title": "Сохранение рецептов",
@@ -2940,7 +2966,7 @@
             "title": "Начало работы с LoRA Manager",
             "stepsTitle": "Первые шаги",
             "steps": {
-                "configure": "Настройте папки моделей и добавьте ключ API CivitAI, если планируете скачивать модели.",
+                "configure": "Настройте папки моделей и добавьте ключ API Civitai, если планируете скачивать модели.",
                 "find": "Найдите модель, просматривая папки или выполняя поиск по имени, тегам и триггерным словам.",
                 "send": "Используйте «Отправить в ComfyUI» или скопируйте синтаксис LoRA в совместимый узел LoRA Manager.",
                 "refresh": "Используйте «Обновить» после изменения файлов вне LoRA Manager; перестраивайте кэш только при несоответствиях."
@@ -3035,6 +3061,10 @@
         "showNotifications": "Показывать уведомления об обновлениях",
         "latestBadge": "Последняя",
         "latestMain": "Ветка main",
+        "recentChangesOnMain": "Последние изменения в main",
+        "recapTitle": "Что нового",
+        "recapNowOn": "Теперь установлена версия",
+        "recapDismiss": "Понятно",
         "channel": "Канал обновлений",
         "channels": {
             "release": "Релиз",
@@ -3079,13 +3109,13 @@
     },
     "extension": {
         "title": "LM Civitai Extension",
-        "headline": "Используйте LoRA Manager прямо на CivitAI",
-        "description": "Используйте локальную библиотеку и workflow загрузки на CivitAI и CivArchive.",
-        "shortDescription": "Проверяйте состояние локальной библиотеки и загружайте модели, рецепты и workflow с CivitAI одним щелчком.",
+        "headline": "Используйте LoRA Manager прямо на Civitai",
+        "description": "Используйте локальную библиотеку и workflow загрузки на Civitai и CivArchive.",
+        "shortDescription": "Проверяйте состояние локальной библиотеки и загружайте модели, рецепты и workflow с Civitai одним щелчком.",
         "features": {
             "libraryStatus": "Сразу видно, какие модели и версии уже есть в вашей локальной библиотеке.",
             "oneClickDownloads": "Загружайте модели, рецепты, workflow и необходимые компоненты одним щелчком.",
-            "downloadQueue": "Управляйте параллельными загрузками и очередью загрузок, не покидая CivitAI."
+            "downloadQueue": "Управляйте параллельными загрузками и очередью загрузок, не покидая Civitai."
         },
         "status": {
             "optional": "Необязательное расширение",
@@ -3121,7 +3151,7 @@
             "submitGithubIssue": "Создать issue на GitHub",
             "joinDiscord": "Присоединиться к Discord",
             "youtubeChannel": "YouTube канал",
-            "civitaiProfile": "Профиль на CivitAI",
+            "civitaiProfile": "Профиль на Civitai",
             "supportKofi": "Поддержать на Ko-fi",
             "supportPatreon": "Поддержать на Patreon"
         },
@@ -3230,9 +3260,9 @@
             "checkpointReconnectFailed": "Ошибка переподключения чекпойнта: {message}",
             "checkpointRestored": "Чекпойнт восстановлен к прежней привязке",
             "checkpointRestoreFailed": "Ошибка восстановления чекпойнта: {message}",
-            "checkpointDownloadUnavailable": "Этот чекпойнт нельзя скачать без идентификаторов CivitAI - попробуйте переподключить его к локальному чекпойнту",
+            "checkpointDownloadUnavailable": "Этот чекпойнт нельзя скачать без идентификаторов Civitai - попробуйте переподключить его к локальному чекпойнту",
             "missingLoraDownloadInfo": "Нет информации для скачивания этого LoRA",
-            "hashNotFoundOnCivitai": "Этот хеш LoRA не удаётся распознать на CivitAI - возможно, модель была обновлена или хеш недействителен",
+            "hashNotFoundOnCivitai": "Этот хеш LoRA не удаётся распознать на Civitai - возможно, модель была обновлена или хеш недействителен",
             "downloadLoraFailed": "Не удалось скачать LoRA: {message}",
             "cannotDelete": "Невозможно удалить рецепт: отсутствует ID рецепта",
             "deleteConfirmationError": "Ошибка отображения подтверждения удаления",
@@ -3275,6 +3305,9 @@
             "workflowNoWorkflow": "В этом рецепте не найден встроенный workflow"
         },
         "models": {
+            "legacyConverting": "Преобразование в safetensors...",
+            "legacyConverted": "Преобразовано. Оригинал сохранён как .legacy. Выберите новый файл в ваших Workflows.",
+            "legacyConvertFailed": "Ошибка преобразования: {message}",
             "noModelsSelected": "Модели не выбраны",
             "deletedSuccessfully": "Успешно удалено {count} {type}(ей)",
             "deleteFailed": "Ошибка: {error}",
@@ -3311,8 +3344,8 @@
             "bulkUpdatesChecking": "Проверка обновлений для выбранных {type}...",
             "bulkUpdatesSuccess": "Доступны обновления для {count} выбранных {type}",
             "bulkUpdatesNone": "Обновления для выбранных {type} не найдены",
-            "bulkUpdatesMissing": "Выбранные {type} не привязаны к обновлениям CivitAI",
-            "bulkUpdatesPartialMissing": "Пропущено {missing} выбранных {type} без привязки CivitAI",
+            "bulkUpdatesMissing": "Выбранные {type} не привязаны к обновлениям Civitai",
+            "bulkUpdatesPartialMissing": "Пропущено {missing} выбранных {type} без привязки Civitai",
             "bulkUpdatesFailed": "Не удалось проверить обновления для выбранных {type}: {message}",
             "invalidCharactersRemoved": "Недопустимые символы удалены из имени файла",
             "filenameCannotBeEmpty": "Имя файла не может быть пустым",
@@ -3448,13 +3481,13 @@
         "contextMenu": {
             "contentRatingSet": "Рейтинг контента установлен на {level}",
             "contentRatingFailed": "Не удалось установить рейтинг контента: {message}",
-            "relinkSuccess": "Модель успешно пересвязана с CivitAI",
+            "relinkSuccess": "Модель успешно пересвязана с Civitai",
             "relinkFailed": "Ошибка: {message}",
             "linkHfSuccess": "Модель успешно связана с источником модели",
             "linkHfFailed": "Ошибка: {message}",
             "linkCivArchSuccess": "Модель успешно пересвязана через CivitArchive",
-            "fetchMetadataFirst": "Пожалуйста, сначала получите метаданные с CivitAI",
-            "noCivitaiInfo": "Информация CivitAI недоступна",
+            "fetchMetadataFirst": "Пожалуйста, сначала получите метаданные с Civitai",
+            "noCivitaiInfo": "Информация Civitai недоступна",
             "missingHash": "Хеш модели недоступен",
             "enrichNeedsSource": "Сначала свяжите эту модель с источником модели (Связать модель → Связать с источником модели)",
             "enrichUnsupportedSource": "Обогащение с помощью ИИ недоступно для моделей {source}"
@@ -3499,7 +3532,7 @@
             "metadataUpdateComplete": "Обновление метаданных завершено",
             "operationCancelled": "Операция отменена пользователем",
             "operationCancelledPartial": "Операция отменена. Обработано {success} элементов.",
-            "metadataFetchRateLimited": "Получение метаданных прервано из-за ограничения частоты запросов — обновлено {success} из {total}, ошибок: {failed}, пропущено: {skipped}. Повторите получение с CivitAI позже, чтобы обработать остальные модели.",
+            "metadataFetchRateLimited": "Получение метаданных прервано из-за ограничения частоты запросов — обновлено {success} из {total}, ошибок: {failed}, пропущено: {skipped}. Повторите получение с Civitai позже, чтобы обработать остальные модели.",
             "metadataFetchFailed": "Не удалось получить метаданные: {message}",
             "bulkMetadataCompleteAll": "Успешно обновлены все {count} {type}s",
             "bulkMetadataCompletePartial": "Обновлено {success} из {total} {type}s",
@@ -3550,7 +3583,7 @@
         },
         "issues": {
             "civitai_api_key": {
-                "title": "Ключ API CivitAI"
+                "title": "Ключ API Civitai"
             },
             "cache_health": {
                 "title": "Состояние кэша моделей"
@@ -3606,14 +3639,14 @@
             "seconds": "секунд"
         },
         "civitaiExtension": {
-            "title": "Используйте LoRA Manager на CivitAI",
+            "title": "Используйте LoRA Manager на Civitai",
             "content": "Смотрите, какие модели у вас уже есть, и загружайте модели, рецепты и workflow одним щелчком с помощью LM Civitai Extension."
         },
         "communitySupport": {
             "title": "Поддержите развитие LoRA Manager ❤️",
-            "content": "LoRA Manager — это проект по призванию, которым в полную силу занимается один разработчик. Ваша поддержка на Ko-fi помогает покрывать расходы на разработку, обеспечивает новые обновления и даёт лицензионный ключ для расширения LM CivitAI в качестве благодарности. Каждый вклад действительно важен.",
+            "content": "LoRA Manager — это проект по призванию, которым в полную силу занимается один разработчик. Ваша поддержка на Ko-fi помогает покрывать расходы на разработку, обеспечивает новые обновления и даёт лицензионный ключ для расширения LM Civitai в качестве благодарности. Каждый вклад действительно важен.",
             "supportCta": "Поддержать на Ko-fi",
-            "learnMore": "Руководство по расширению LM CivitAI"
+            "learnMore": "Руководство по расширению LM Civitai"
         },
         "cacheHealth": {
             "corrupted": {
@@ -3631,13 +3664,13 @@
         },
         "otherModels": {
             "title": "Управление другими моделями доступно",
-            "content": "Сканирование и управление файлами VAE, Upscaler, Text Encoder, CLIP Vision и ControlNet, а также загрузка их с CivitAI — всё на одной отдельной странице.",
+            "content": "Сканирование и управление файлами VAE, Upscaler, Text Encoder, CLIP Vision и ControlNet, а также загрузка их с Civitai — всё на одной отдельной странице.",
             "enable": "Включить другие модели",
             "openSettings": "Открыть настройки"
         },
         "bulkFetchPrompt": {
             "title": "Вдохните жизнь в свою библиотеку",
-            "content": "При первом сканировании найдено {count} модел(ей) без метаданных. Получите их сведения с CivitAI, чтобы добавить изображения превью, описания и триггерные слова.",
+            "content": "При первом сканировании найдено {count} модел(ей) без метаданных. Получите их сведения с Civitai, чтобы добавить изображения превью, описания и триггерные слова.",
             "fetch": "Получить метаданные",
             "later": "Может быть, позже"
         },
@@ -3660,6 +3693,7 @@
             },
             "extensionSub": "Основные функции LoRA Manager остаются бесплатными · 7-дневная пробная версия",
             "searchPlaceholder": "Поиск сторонников...",
+            "empty": "Сторонников пока нет",
             "noMatches": "Нет подходящих сторонников",
             "loadError": "Не удалось загрузить список сторонников",
             "note": "Сделано с душой. Существует благодаря вам."
@@ -3673,6 +3707,8 @@
             "tabsAria": "Разделы статистики",
             "scopeAria": "Область типов моделей",
             "scopeAllTypes": "Все типы моделей",
+            "scopeTrackedModels": "LoRAs, Checkpoints и Embeddings",
+            "scopeNote": "Статистика сейчас охватывает LoRAs, Checkpoints и Embeddings. Другие модели, Workflows и вайлдкарды не включены.",
             "refreshAria": "Обновить статистику",
             "rangeAria": "Временной диапазон",
             "daysShort": "{days} д.",
@@ -3826,6 +3862,7 @@
             "typeCol": "Тип",
             "downloadedCol": "Скачано",
             "noDownloadRecords": "В этом окне нет записей о загрузках",
+            "noFilteredDownloads": "Нет загрузок, соответствующих этому фильтру",
             "queueLogScopeShort": "Журнал очереди: все типы",
             "queueLogScopeNote": "Журнал очереди охватывает все типы моделей."
         },
@@ -3867,9 +3904,10 @@
             "rematchFailed": "Ошибка сопоставления: {message}",
             "bulkSelected": "Выбрано: {count}",
             "emptyLibraryTitle": "Рецептов пока нет",
+            "emptyLibraryBody": "Импортируйте изображения рецептов, чтобы начать.",
             "emptyFolderTitle": "В этой папке нет рецептов",
+            "emptyFolderBody": "В этой папке нет рецептов. Выберите другую папку или вернитесь в корень библиотеки.",
             "emptyFilterTitle": "Нет подходящих рецептов",
-            "clearFilters": "Очистить фильтры",
             "loadFailed": "Не удалось загрузить рецепты",
             "moveToFolder": "Переместить в папку...",
             "moveDialogTitleOne": "Переместить рецепт",
@@ -3935,7 +3973,7 @@
                 "stepReview": "Проверка",
                 "stepMissing": "Отсутствующие LoRAs",
                 "sourceLabel": "URL изображений или локальные пути",
-                "sourceTip": "URL изображений CivitAI, прямые URL изображений или локальные пути к изображениям. По одному на строку.",
+                "sourceTip": "URL изображений Civitai, прямые URL изображений или локальные пути к изображениям. По одному на строку.",
                 "sourceInfoAria": "Поддерживаемые источники",
                 "sourcePlaceholder": "https://civitai.com/images/1048293\n/path/to/recipe.png",
                 "uploadImages": "Загрузить изображения",
@@ -3947,7 +3985,7 @@
                 "downloadMissingNoneTip": "Нет отсутствующих LoRAs для скачивания",
                 "selectedToDownload": "Выбрано для скачивания: {count}",
                 "loraRootLabel": "Корень LoRA",
-                "deletedLoraTip": "Удалена с CivitAI и не может быть скачана",
+                "deletedLoraTip": "Удалена с Civitai и не может быть скачана",
                 "importOne": "Импортировать рецепт",
                 "importMany": "Импортировать {count} рецепт(ов)",
                 "importAndDownload": "Импортировать и скачать ({count})",
@@ -4012,19 +4050,20 @@
             "dirRelocate": "Переместить папку централизованного хранилища",
             "helpTitle": "Справка и сочетания клавиш",
             "keyboardShortcuts": "Сочетания клавиш",
+            "sectionsAria": "Разделы настроек",
             "docsLinks": "Документация и поддержка",
             "shortcutSearch": "Переход к поиску",
             "shortcutBulk": "Переключить массовый выбор",
             "shortcutRefresh": "Обновить библиотеку",
             "shortcutDownload": "Открыть мастер загрузки",
-            "shortcutSelectAll": "Выбрать все загруженные модели",
+            "shortcutSelectAll": "Выбрать все подходящие модели",
             "shortcutPrevNextModel": "Предыдущая / следующая модель (в сведениях)",
+            "shortcutPrevNextMedia": "Предыдущий / следующий пример или превью (в сведениях)",
             "shortcutClose": "Закрыть диалог / выйти из массового режима",
             "docRepo": "Репозиторий GitHub",
             "docWiki": "Wiki и руководство пользователя",
             "docReleases": "Примечания к выпуску",
             "docIssues": "Сообщить о проблеме",
-            "updatesTitle": "Обновления приложения",
             "channelLabel": "Канал обновлений",
             "channelRelease": "Release (стабильный)",
             "channelNightly": "Nightly",
@@ -4033,17 +4072,19 @@
             "upToDate": "Актуально",
             "nightlyBehindOne": "Отстаёт от main на 1 коммит",
             "nightlyBehindMany": "Отстаёт от main на {count} коммит(ов)",
-            "nightlyBehindMain": "Отстаёт от main",
             "updateAvailableLabel": "Доступно обновление",
             "checkingUpdates": "Проверка обновлений...",
             "checkAgain": "Проверить снова",
             "updateNowBtn": "Обновить сейчас",
-            "confirmUpdateBtn": "Подтвердить обновление",
-            "updateConfirmPrompt": "Скачать и установить это обновление сейчас? Сервер запишет файлы плагина и затем восстановит ваши настройки.",
-            "updateSuccessReload": "Обновление установлено. Перезагрузите страницу, чтобы загрузить новый интерфейс.",
+            "updateSuccessReload": "Обновление установлено.",
             "reloadPageBtn": "Перезагрузить страницу",
-            "channelSwitchWarning": "Смена канала заменяет установленные файлы плагина на диске. Применить и переключиться сейчас?",
+            "channelSwitchWarning": "Смена канала заменяет установленные файлы плагина на диске. Локальные изменения кода могут быть потеряны.",
             "switchChannelBtn": "Переключить канал сейчас",
+            "confirmSwitchBtn": "Подтвердить переключение",
+            "selfUpdateBlockEnv": "Встроенное обновление отключено в этом окружении.",
+            "selfUpdateBlockBranch": "Встроенное обновление недоступно в ветке разработки {branch}. Обновите вручную через Git или используйте отдельную чистую установку релиза для встроенных обновлений.",
+            "selfUpdateBlockDirty": "Встроенное обновление недоступно из-за локальных изменений в исходных файлах плагина. Закоммитьте или отмените эти изменения перед обновлением.",
+            "selfUpdateBlockGeneric": "Встроенное обновление недоступно для этой установки.",
             "installModeLabel": "Тип установки",
             "zipInstallLabel": "ZIP-пакет",
             "downloadingUpdate": "Обновление...",
@@ -4089,7 +4130,7 @@
             "saved": "Метаданные сохранены",
             "saveFailed": "Не удалось сохранить метаданные",
             "renameFailed": "Не удалось переименовать файл модели",
-            "relinked": "Модель пересвязана с CivitAI",
+            "relinked": "Модель пересвязана с Civitai",
             "sourceLinked": "URL источника модели связан",
             "linkFailed": "Не удалось связать источник модели"
         },
@@ -4132,6 +4173,7 @@
             "bulkTagsHint": "Нажмите Enter или запятую, чтобы добавить",
             "removeTagAria": "Удалить тег {tag}",
             "title": "Библиотека LoRA",
+            "otherModelsTitle": "Другие модели",
             "models": "модели",
             "results": "результатов",
             "allFolders": "Все папки",
@@ -4151,15 +4193,23 @@
             "loadErrorTitle": "Не удалось загрузить библиотеку",
             "loadErrorBody": "API LoRA Manager не ответил. Проверьте, что ComfyUI или автономный сервер запущен, и повторите попытку.",
             "emptyTitle": "Здесь пока нет LoRAs",
+            "emptyTitleNoun": "Пока нет элементов: {type}",
             "emptyBody": "Скачайте модель, чтобы начать.",
+            "emptyBodyNoun": "Добавьте {type} в библиотеку, чтобы увидеть их здесь.",
+            "folderEmptyTitleNoun": "В этой папке нет элементов: {type}",
             "folderEmptyBody": "В этой папке нет LoRAs. Выберите другую папку или вернитесь в корень библиотеки.",
-            "noResultsTitle": "Нет LoRAs, соответствующих этому поиску",
+            "folderEmptyBodyNoun": "В этой папке нет элементов: {type}. Выберите другую папку или вернитесь в корень библиотеки.",
+            "noResultsTitleNoun": "Нет совпадений: {type}",
             "noResultsBody": "Очистите фильтры или попробуйте другой поиск.",
-            "clearFilters": "Очистить всё",
+            "clearFilters": "Очистить фильтры",
             "backToRoot": "Назад к корню LoRA",
+            "backToRootNoun": "Назад: {root}",
             "baseModelChip": "Базовая",
             "directFilesOnly": "Только файлы напрямую",
             "rootFilesOnly": "Только файлы в корне",
+            "excludedBadge": "Исключён",
+            "listScopeEmptyTitleNoun": "Здесь напрямую нет элементов: {type}",
+            "listScopeEmptyBody": "Во вложенных папках есть элементы: {type}. В списке показываются только файлы непосредственно в выбранном месте; включите вложенные папки, чтобы увидеть остальные.",
             "sortShuffleGroup": "Перемешать",
             "baseModelNoMatch": "Нет подходящих базовых моделей",
             "baseModelSearchPlaceholder": "Поиск или ввод базовой модели...",
@@ -4179,13 +4229,11 @@
             "moveNoSubfolders": "Подпапок пока нет",
             "moveRootLabel": "Корневая папка",
             "moveTarget": "Назначение",
-            "moveTreeRoot": "Корень (без подпапки)",
-            "moveUseDefaultPathHint": "Переместить в папку по шаблону в выбранной корневой папке",
             "allVersionsChip": "Все версии: {name}",
             "baseModelSubtitle": "Выбрано: {count}",
             "bulkTagsReplaceWarning": "Заменит все существующие теги у выбранных моделей ({count})",
             "groupToggleFailed": "Не удалось обновить настройку группировки",
-            "moveSubmitMany": "Переместить ({count})",
+            "moveSubmitMany": "Переместить {type} ({count})",
             "moveTitleMany": "Переместить {count} LoRAs в папку",
             "moveTitleManyItems": "Переместить {type} в папку ({count})",
             "nouns": {
@@ -4219,7 +4267,7 @@
             "movedNoun": "Перемещено: {type} ({count})",
             "deletedNounToast": "Удалено: {type} ({count})",
             "copyEmbeddingSyntaxLabel": "Копировать синтаксис embedding",
-            "noCivitaiModelId": "У этой модели нет ID модели CivitAI.",
+            "noCivitaiModelId": "У этой модели нет ID модели Civitai.",
             "typeChip": "Тип",
             "autoOrganize": {
                 "scopeAll": "Все модели библиотеки",
@@ -4254,7 +4302,6 @@
             "favoriteDone": "Добавлено в избранное: {count}",
             "copiedAll": "Синтаксис LoRA скопирован",
             "deletedToastCount": "Удалено моделей: {count}",
-            "exampleDownloadStarted": "Загрузка примеров изображений начата",
             "noExampleHashes": "У выбранных моделей нет хешей для загрузки примеров",
             "examplePartialHashes": "Только у {count} выбранных моделей известны хеши; примеры загружаются для них",
             "excludedOk": "Модель исключена из библиотеки",
@@ -4262,7 +4309,7 @@
             "movedOne": "Модель перемещена",
             "movedMany": "Перемещено моделей: {count}",
             "movePartial": "Перемещено {ok}, ошибок {fail} ({name})",
-            "noCivitaiIds": "У выбранных моделей нет ID моделей CivitAI.",
+            "noCivitaiIds": "У выбранных моделей нет ID моделей Civitai.",
             "partialResult": "Обновлено {ok}, ошибок {fail}",
             "partialResultFail": "Обновлено {ok}, ошибок {fail}{name}",
             "cancelledSummary": "Отменено после обновления {ok}",
@@ -4281,6 +4328,8 @@
             "deselect": "Снять выбор с {name}",
             "openDetails": "{name} — открыть сведения",
             "dropPreview": "Перетащите, чтобы заменить превью",
+            "legacyFormat": "Устаревший формат",
+            "legacyFormatHint": "Устаревший формат: старый PyTorch Checkpoint без ZIP. PyTorch 2.16 и новее больше не загружают его с weights_only=True, а ComfyUI использует именно этот режим. Откройте подробности, чтобы преобразовать.",
             "editQuantization": "Изменить точность / квантование",
             "quantSaved": "Точность обновлена",
             "reblur": "Снова скрыть чувствительный контент"
@@ -4288,7 +4337,7 @@
         "menu": {
             "title": "Действия с моделью",
             "metadataRefreshFailed": "Не удалось обновить метаданные",
-            "metadataRefreshed": "Метаданные обновлены с CivitAI",
+            "metadataRefreshed": "Метаданные обновлены с Civitai",
             "standaloneShort": "Автономно"
         },
         "detail": {
@@ -4315,11 +4364,13 @@
             "deleteConfirm": "Удалить пример",
             "deleteExample": "Удалить пример",
             "deleteNeedsHash": "Хеш модели ещё не готов, поэтому этот пример нельзя удалить.",
+            "deleteArchivedTitle": "Удалить этот исторический пример?",
             "deleteTitle": "Удалить этот пользовательский пример?",
             "dialogDescription": "Сведения о модели, примеры, версии и информация о файле.",
             "exampleActions": "Действия с примером",
             "exampleAlt": "Пример {index}: {name}",
             "exampleDeleted": "Пример удалён",
+            "archivedBadge": "История",
             "exampleLabel": "Пример",
             "examplesCount": "Примеров: {count}",
             "fillFrame": "Заполнить рамку сцены",
@@ -4354,23 +4405,25 @@
             "importUnsupported": "Пропущено файлов: {count} — неподдерживаемый формат.",
             "importUploading": "Загрузка...",
             "importedCount": "Импортировано примеров: {count}",
-            "loadErrorBody": "Сейчас не удалось загрузить сведения о модели. Повторите попытку или откройте классический интерфейс.",
+            "loadErrorBody": "Не удалось загрузить сведения о модели прямо сейчас. Проверьте соединение и попробуйте снова.",
             "loadErrorTitle": "Не удалось загрузить сведения о модели",
             "loadWarning": "Не удалось обновить сведения. Показана сохранённая информация.",
+            "modelNotFoundTitle": "Модель не найдена",
+            "modelNotFoundBody": "Возможно, эта модель была перемещена, переименована или удалена. Вернитесь в библиотеку, чтобы обновить список, или повторите попытку, если файл только что восстановили.",
             "loading": "Загрузка сведений о модели",
             "moreExampleActions": "Другие действия с примером",
             "negativePrompt": "Негативный промпт",
             "negativePromptCopied": "Негативный промпт скопирован в буфер обмена.",
             "nextExample": "Следующий пример",
             "nextModel": "Следующая модель",
-            "noCivitaiExamples": "Примеров с CivitAI пока нет.",
+            "noCivitaiExamples": "Примеров с Civitai пока нет.",
             "noCustomExamples": "Пользовательских примеров пока нет.",
             "noExamplePathHint": "Папка примеров изображений не задана. Укажите её в настройках, чтобы использовать локальные примеры изображений.",
             "noExamplesTitle": "Примеров пока нет",
             "noGenerationMeta": "Для этого примера не найдены метаданные генерации.",
             "noSelection": "Модель не выбрана.",
             "notes": "Заметки",
-            "openOnCivitai": "Открыть на CivitAI",
+            "openOnCivitai": "Открыть на Civitai",
             "openOriginal": "Открыть оригинал",
             "openViewer": "Открыть полноэкранный просмотр",
             "paramClipSkip": "CLIP SKIP",
@@ -4392,7 +4445,7 @@
             "setAsPreview": "Установить как превью",
             "setPreviewFailed": "Не удалось установить превью: {message}",
             "showAllExamples": "Показать все примеры",
-            "sourceCivitai": "CivitAI",
+            "sourceCivitai": "Civitai",
             "sourceCustom": "ПОЛЬЗОВАТЕЛЬСКИЙ",
             "tabsLabel": "Информация о модели",
             "title": "Сведения о модели",
@@ -4403,20 +4456,20 @@
             "editMetadataModelName": "Название модели",
             "editMetadataVersion": "Название версии",
             "triggerRemove": "Удалить триггерное слово",
-            "linkCivitaiTitle": "Связать с CivitAI / CivArchive",
+            "linkCivitaiTitle": "Связать с Civitai / CivArchive",
             "relinkModelSubmit": "Пересвязать модель",
             "linkSourceSubmit": "Связать источник",
             "linkSourceClose": "Закрыть окно привязки",
-            "relinkWarning": "Перезаписывает метаданные CivitAI и может изменить хеш",
+            "relinkWarning": "Перезаписывает метаданные Civitai и может изменить хеш",
             "linkUrlCivitaiLabel": "URL страницы модели",
             "linkUrlSourceLabel": "URL источника",
             "versions": {
                 "ignoreModelFailed": "Не удалось обновить настройку игнорирования модели",
                 "ignoreVersionFailed": "Не удалось обновить настройку игнорирования версии",
                 "restored": "Локальный файл восстановлен",
-                "refreshTooltip": "Обновить версии с CivitAI",
+                "refreshTooltip": "Обновить версии с Civitai",
                 "empty": "Нет версий, соответствующих этому фильтру.",
-                "onsiteOnly": "Только генерация на CivitAI",
+                "onsiteOnly": "Только генерация на Civitai",
                 "downloading": "Загрузка...",
                 "exitSelection": "Выйти из выбора",
                 "selectVersions": "Выбрать версии",
@@ -4443,6 +4496,11 @@
             "versionNameInvalid": "Название версии должно содержать от 1 до 100 символов.",
             "locationOpened": "Открыта папка модели",
             "locationOpenFailed": "Не удалось открыть расположение папки",
+            "legacyNotice": "Устаревший формат: PyTorch 2.16+ отказывается его загружать.",
+            "legacyConvert": "Преобразовать в safetensors",
+            "legacyConverting": "Преобразование...",
+            "legacyConverted": "Преобразовано. Оригинал сохранён как .legacy. Выберите новый файл в ваших Workflows.",
+            "legacyConvertFailed": "Не удалось преобразовать эту модель",
             "hashCalculated": "Хеш SHA256 вычислен",
             "renameFile": "Переименовать файл",
             "changeBaseModel": "Изменить базовую модель",
@@ -4516,6 +4574,8 @@
             "showingCount": "Показано записей: {shown}",
             "bufferedCount": "В буфере {total} (емкость {capacity})",
             "emptyTitle": "Нет подходящих записей журнала",
+            "emptyFilterBody": "Попробуйте другой уровень журнала или другой поисковый запрос.",
+            "noLogsTitle": "Записей журнала пока нет",
             "emptyBody": "Запустите операцию, например переименование по шаблону имён файлов, автоорганизацию или получение метаданных. Ошибки и пропущенные элементы будут записаны здесь.",
             "loadError": "Не удалось загрузить журналы",
             "retry": "Повторить",
@@ -4536,7 +4596,7 @@
             "titleRefreshMetadata": "Обновление метаданных",
             "titleUnfavoriting": "Удаление моделей из избранного",
             "titleFavoriting": "Добавление моделей в избранное",
-            "detailCheckingUpdates": "Проверка обновлений на CivitAI...",
+            "detailCheckingUpdates": "Проверка обновлений на Civitai...",
             "titleCheckUpdates": "Проверка обновлений моделей",
             "titleExampleImagesSync": "Синхронизация примеров изображений",
             "titleMetadataFetch": "Получение метаданных",
@@ -4567,18 +4627,18 @@
         },
         "fetchAll": {
             "allUpdatedShort": "Метаданные обновлены",
-            "reportScope": "Обновление метаданных CivitAI",
+            "allUpToDate": "Все метаданные уже актуальны",
+            "reportScope": "Обновление метаданных Civitai",
             "viewReport": "Просмотреть отчёт",
-            "started": "Получение всех метаданных...",
             "continuesInTasks": "Получение метаданных продолжается на сервере",
-            "failed": "Не удалось получить метаданные с CivitAI",
-            "menuItem": "Получить все метаданные CivitAI",
+            "failed": "Не удалось получить метаданные с Civitai",
+            "menuItem": "Получить все метаданные Civitai",
             "cancelledInfo": "Получение метаданных отменено — частичные результаты в отчёте",
             "alreadyRunning": "Массовое получение метаданных уже выполняется",
             "rateLimitedTitle": "Получение метаданных приостановлено — лимит запросов",
             "cancelledTitle": "Получение метаданных отменено",
             "reportTitle": "Отчёт о получении метаданных",
-            "rateLimitedHint": "Достигнут лимит запросов CivitAI. Оставшиеся элементы отложены — повторите позже.",
+            "rateLimitedHint": "Достигнут лимит запросов Civitai. Оставшиеся элементы отложены — повторите позже.",
             "cancelledHint": "Операция остановлена до завершения всех элементов.",
             "reportCopied": "Отчёт скопирован в буфер обмена",
             "csvDownloadStarted": "Загрузка CSV начата",
@@ -4588,16 +4648,13 @@
             "allSucceeded": "Все элементы обновлены успешно: {count}"
         },
         "examples": {
-            "syncStartFailed": "Не удалось запустить синхронизацию примеров изображений",
-            "forceStarted": "Принудительная синхронизация примеров изображений запущена",
-            "missingStarted": "Синхронизация отсутствующих примеров изображений запущена"
+            "syncStartFailed": "Не удалось запустить синхронизацию примеров изображений"
         },
         "download": {
             "selectAtLeastOneFile": "Выберите хотя бы один файл",
             "wizard": {
                 "stepUrl": "URL",
                 "stepDestination": "Назначение",
-                "defaultPathLabel": "Путь загрузки по умолчанию",
                 "loadModelError": "Не удалось загрузить информацию о модели",
                 "enterUrlError": "Введите хотя бы один URL для загрузки",
                 "title": "Скачать модели",
@@ -4627,13 +4684,12 @@
                 "omittedFilesNote": "Пропущено файлов, не являющихся весами: {count}",
                 "stepReviewVersion": "Проверка и версия",
                 "stepFiles": "Файлы",
-                "sourceSubtitle": "CivitAI, CivArchive, Hugging Face, ModelScope, OpenModelDB",
+                "sourceSubtitle": "Civitai, CivArchive, Hugging Face, ModelScope, OpenModelDB",
                 "fileCountOne": "1 файл",
                 "fileCountMany": "{count} файл(ов)",
                 "weightFileOne": "Выбран 1 файл",
                 "weightFilesMany": "Выбрано файлов: {count}",
-                "selectedItemsCount": "Элементов: {count}",
-                "newFolderAction": "+ Новая папка"
+                "selectedItemsCount": "Элементов: {count}"
             },
             "summary": {
                 "statusDone": "Готово",
@@ -4641,13 +4697,13 @@
                 "succeededCount": "Успешно: {count}",
                 "failedCount": "Ошибок: {count}",
                 "cancelledCount": "Отменено: {count}",
-                "buyOrUnlock": "Купить или разблокировать на CivitAI",
+                "buyOrUnlock": "Купить или разблокировать на Civitai",
                 "retryUnfinished": "Повторить незавершённые ({count})",
                 "skippedCount": "Пропущено: {count}",
                 "totalCount": "Всего: {count}",
                 "openSource": "Открыть источник"
             },
-            "unlockOnCivitai": "Разблокировать на CivitAI",
+            "unlockOnCivitai": "Разблокировать на Civitai",
             "openWizard": "Скачать модели...",
             "batchAlreadyRunning": "Пакетная загрузка уже выполняется — повторите, когда она завершится.",
             "batchStoppedSummary": "Загрузка остановлена: завершено {succeeded}, отменено {cancelled}",
@@ -4675,8 +4731,7 @@
             "onlyShow": "Показывать только обновления",
             "checkAllShort": "Проверить обновления...",
             "confirmTitle": "Проверить обновления для всех моделей?",
-            "confirmBody": "При первой проверке запрашиваются все отслеживаемые модели на CivitAI (может быть выполнено много запросов к API).",
-            "checkDone": "Доступно обновлений: {count}"
+            "confirmBody": "При первой проверке запрашиваются все отслеживаемые модели на Civitai (может быть выполнено много запросов к API)."
         },
         "autoOrganize": {
             "title": "Автоорганизация...",
@@ -4690,8 +4745,6 @@
             "created": "Папка создана",
             "renamed": "Папка переименована",
             "dropToMoveHint": "Переместить модели в папку: {count}",
-            "scanned": "Папка просканирована: {name}",
-            "updatesChecked": "Найдено обновлений в папке: {count}",
             "nameTooLong": "Имя папки слишком длинное (максимум 120 символов)",
             "runningShort": "Выполнение...",
             "expandAria": "Развернуть {name}",
@@ -4700,7 +4753,7 @@
             "symlinkParentError": "Подпапки нельзя создавать внутри папки с символической ссылкой"
         },
         "duplicates": {
-            "cleaningUp": "Очистка...",
+            "cleaningUp": "Удаление...",
             "scopeFiltered": "Текущий фильтр",
             "deletePartial": "Отложено {deleted}, ошибок {failed} — просмотрите ошибки",
             "cacheUpdateFailed": "Файлы перемещены в корзину, но кэш библиотеки обновить не удалось — запустите «Перестроить кэш», чтобы обновить список.",
@@ -4739,11 +4792,11 @@
             "ignoreGroup": "Игнорировать группу",
             "keepBadge": "Оставить",
             "markedSummary": "Отмечено: {count} · {bytes}",
-            "previewCleanup": "Предпросмотр очистки ({count})",
-            "confirmTitle": "Подтвердите очистку дубликатов",
+            "previewCleanup": "Проверить и удалить ({count})",
+            "confirmTitle": "Удалить отмеченные дубликаты",
             "confirmSubtitle": "Оставить по 1 файлу в группе · Отмена в течение 20 с",
-            "confirmDelete": "Очистить {count} файл(ов)",
-            "confirmDeleteOne": "Очистить 1 файл",
+            "confirmDelete": "Удалить {count} файл(ов)",
+            "confirmDeleteOne": "Удалить 1 файл",
             "stagedToastOne": "1 файл-дубликат отложен на удаление",
             "stagedToastMany": "Отложено файлов-дубликатов на удаление: {count}",
             "groupMarkedLabel": "Отмечено {size}",

@@ -15,7 +15,9 @@ Organize and download assets, send models and recipes directly to workflows, and
 [Releases](https://github.com/willmiao/ComfyUI-Lora-Manager/releases) ·
 [Browser Extension](https://github.com/willmiao/ComfyUI-Lora-Manager/wiki/LoRA-Manager-Civitai-Extension-(Chrome-Extension))
 
-![LoRA Manager interface](static/images/screenshot.png)
+![LoRA Manager New UI (Beta)](static/images/lora-manager-new-ui-showcase.png)
+
+**New UI (Beta)** is included in v1.3.5. Open the **LoRA Manager** menu in the top-left corner and turn on **New UI (Beta)**.
 
 ## Features
 

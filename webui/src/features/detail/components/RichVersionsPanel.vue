@@ -24,7 +24,7 @@ import {
 import { useTaskStore } from '@/stores/tasks'
 import { useQueryClient } from '@tanstack/vue-query'
 import { t } from '@/i18n'
-import { isVideoPreviewUrl } from '@/lib/media'
+import { isVideoPreviewUrl, videoFirstFrameUrl } from '@/lib/media'
 import { formatFileSize, formatIsoDate as formatDate } from '@/lib/format'
 import { buildCivitaiVersionUrl, civitaiHostFromSettings } from '@/lib/civitaiUrl'
 import type { DownloadDestinationChoice } from '@/features/download/downloadWizard'
@@ -138,6 +138,9 @@ const effectiveCurrentBaseModel = computed(
 const filtered = computed(() =>
   filterRichVersions(record.value?.versions || [], filterMode.value, effectiveCurrentBaseModel.value),
 )
+
+const hasAnyVersions = computed(() => (record.value?.versions?.length ?? 0) > 0)
+const isFilteredEmpty = computed(() => !filtered.value.length && hasAnyVersions.value)
 
 const localDividerIndex = computed<number | null>(() => {
   const list = filtered.value
@@ -466,6 +469,7 @@ async function toggleIgnoreModel(): Promise<void> {
     const next = await modelApi.setModelUpdateIgnored(id, !record.value.shouldIgnore)
     if (next) record.value = next
     else await load(false)
+    await invalidateUpdateQueries()
   } catch (err) {
     toast.error(
       err instanceof Error
@@ -485,6 +489,7 @@ async function toggleIgnoreVersion(v: UpdateVersionItem): Promise<void> {
     const next = await modelApi.setVersionUpdateIgnored(id, v.versionId, !v.shouldIgnore)
     if (next) record.value = next
     else await load(false)
+    await invalidateUpdateQueries()
   } catch (err) {
     toast.error(
       err instanceof Error
@@ -494,6 +499,13 @@ async function toggleIgnoreVersion(v: UpdateVersionItem): Promise<void> {
   } finally {
     busyAction.value = false
   }
+}
+
+async function invalidateUpdateQueries(): Promise<void> {
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: modelListPrefixKey(props.apiPrefix) }),
+    queryClient.invalidateQueries({ queryKey: [props.apiPrefix || 'loras', 'updates-count'] }),
+  ])
 }
 
 function toggleVersionMenu(versionId: number): void {
@@ -793,18 +805,17 @@ watch(() => batchSummaryState.summary, (s) => {
       <template v-else>
         <p v-if="error" class="text-xs text-danger">{{ error }}</p>
 
-        <!-- F03 empty filter state with recovery action -->
+        <!-- F03 empty state: no version history at all vs filtered empty -->
         <div
           v-if="!filtered.length"
           class="rounded-xl border border-dashed border-line-strong bg-surface/50 px-4 py-5 text-center"
           data-testid="rich-versions-empty"
         >
-          <p class="text-xs font-semibold text-ink">{{ t('webui.detail.versions.empty', {}) }}</p>
-          <p v-if="filterMode !== 'all'" class="mt-1 text-xs text-muted" data-testid="rich-versions-filter-hint">
-            {{ t('modals.model.versions.filters.empty') }}
+          <p class="text-xs font-semibold text-ink">
+            {{ isFilteredEmpty ? t('modals.model.versions.filters.empty', {}) : t('modals.model.versions.empty', {}) }}
           </p>
           <button
-            v-if="filterMode !== 'all'"
+            v-if="isFilteredEmpty && filterMode !== 'all'"
             type="button"
             class="mt-3 inline-flex h-7 items-center rounded-md border border-accent-border bg-accent-soft px-2.5 text-xs font-semibold text-accent hover:bg-accent/15"
             data-testid="versions-show-all"
@@ -862,7 +873,7 @@ watch(() => batchSummaryState.summary, (s) => {
 
             <video
               v-if="v.previewUrl && isVideoPreviewUrl(v.previewUrl) && !failedThumbIds.includes(v.versionId)"
-              :src="v.previewUrl"
+              :src="videoFirstFrameUrl(v.previewUrl)"
               muted
               playsinline
               preload="metadata"

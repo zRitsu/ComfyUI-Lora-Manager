@@ -153,7 +153,7 @@ describe('normalizeModelDetail', () => {
     expect(data!.modifiedAt).toBe(1797400000)
   })
 
-  it('pairs local example files with downloaded CivitAI and custom entries', () => {
+  it('pairs local example files with downloaded Civitai and custom entries', () => {
     const data = normalizeModelDetail(listModel, rawDetails, undefined, localFiles)!
     expect(data.examples.map((example) => example.key)).toEqual([
       'civitai:0',
@@ -182,6 +182,28 @@ describe('normalizeModelDetail', () => {
     expect(custom.url).toBe('/example_images_static/models/abc/custom_abc123.png')
     expect(custom.remoteUrl).toBe('')
     expect(custom.localFileName).toBe('custom_abc123.png')
+  })
+
+  it('pairs regular images by localFile over index and marks archived entries', () => {
+    const civitai = {
+      ...rawDetails.civitai,
+      customImages: [],
+      images: [
+        { url: 'https://remote/a.jpg', localFile: 'image_3.jpeg' },
+        { url: 'https://remote/old.jpg', localFile: 'image_0.jpeg', archivedFromCivitai: true },
+        { url: 'https://remote/unbound-arch.jpg', archivedFromCivitai: true },
+      ],
+    }
+    const examples = extractExamples(civitai, localFiles)
+    expect(examples).toHaveLength(3)
+    expect(examples[0]!.localFileName).toBe('image_3.jpeg')
+    expect(examples[0]!.url).toBe('/example_images_static/models/abc/image_3.jpeg')
+    expect(examples[0]!.archivedFromCivitai).toBe(false)
+    expect(examples[1]!.localFileName).toBe('image_0.jpeg')
+    expect(examples[1]!.archivedFromCivitai).toBe(true)
+    // Archived entry without a localFile falls back to its own remote URL, never index.
+    expect(examples[2]!.localFileName).toBe('')
+    expect(examples[2]!.url).toBe('https://remote/unbound-arch.jpg')
   })
 
   it('parses generation metadata from meta, with size fallbacks', () => {
@@ -255,7 +277,7 @@ describe('normalizeModelDetail', () => {
     expect(data.fileSize).toBe(19256832)
   })
 
-  it('falls back to source and Hugging Face links when CivitAI ids are absent', () => {
+  it('falls back to source and Hugging Face links when Civitai ids are absent', () => {
     const source = normalizeModelDetail(
       { ...listModel, civitai: {} },
       { source_url: 'https://huggingface.co/x', source_platform: 'huggingface' },
@@ -303,7 +325,7 @@ describe('example metadata and rating helpers', () => {
     })
   })
 
-  it('extracts examples from a raw CivitAI object', () => {
+  it('extracts examples from a raw Civitai object', () => {
     const examples = extractExamples(rawDetails.civitai, [])
     expect(examples).toHaveLength(3)
     expect(examples[0]!.key).toBe('civitai:0')

@@ -93,6 +93,18 @@ const taskCenterOpen = computed({
   },
 })
 const taskCenterWrap = ref<HTMLElement | null>(null)
+const taskCenterTriggerLabel = computed(() => {
+  const base = t('header.actions.tasks', {})
+  return taskStore.activeCount > 0
+    ? `${base}, ${t('webui.tasks.tabActive', {})}: ${taskStore.activeCount}`
+    : base
+})
+const taskCenterLiveStatus = computed(() => {
+  const count = taskStore.activeCount
+  if (!count) return ''
+  const noun = count === 1 ? t('webui.tasks.taskOne', {}) : t('webui.tasks.taskMany', {})
+  return `${t('webui.tasks.title', {})}: ${count} ${noun}`
+})
 
 function onTaskCenterOutsidePointerDown(event: PointerEvent): void {
   if (!taskCenterWrap.value) return
@@ -101,9 +113,10 @@ function onTaskCenterOutsidePointerDown(event: PointerEvent): void {
 }
 
 watch(taskCenterOpen, (open) => {
+  taskStore.setTemporaryCollapsed('task-center', open)
   if (open) {
-    // Keep the bottom-right TaskDock collapsed while the Bell TaskCenter is open.
-    taskStore.setCollapsed(true)
+    // Keep the bottom-right TaskDock collapsed while the Bell TaskCenter is open, without
+    // overwriting the user's own collapse preference.
     document.addEventListener('pointerdown', onTaskCenterOutsidePointerDown, true)
   } else {
     document.removeEventListener('pointerdown', onTaskCenterOutsidePointerDown, true)
@@ -863,8 +876,10 @@ function onMobileNavSelect(item: (typeof navItems.value)[number]): void {
                 <div ref="taskCenterWrap" class="relative">
           <button
             type="button"
-            class="header-action-secondary relative grid size-[30px] place-items-center rounded-lg text-muted transition-colors hover:bg-hover hover:text-ink"
-            :aria-label="t('header.actions.tasks', {})"
+            class="header-action-secondary relative grid size-[30px] place-items-center rounded-lg text-muted transition-colors outline-none hover:bg-hover hover:text-ink focus-visible:ring-2 focus-visible:ring-accent"
+            aria-haspopup="dialog"
+            aria-controls="task-center-panel"
+            :aria-label="taskCenterTriggerLabel"
             :title="t('header.actions.tasks', {})"
             :aria-expanded="taskCenterOpen ? 'true' : 'false'"
             data-testid="header-task-center-trigger"
@@ -875,9 +890,11 @@ function onMobileNavSelect(item: (typeof navItems.value)[number]): void {
               v-if="taskStore.activeCount > 0"
               class="absolute -right-1 -top-1 grid min-w-[18px] place-items-center rounded-full bg-accent px-0.5 font-mono lm-t-micro font-semibold leading-[16px] text-accent-ink"
               data-testid="header-task-count"
+              aria-hidden="true"
             >{{ taskStore.activeCount }}</span>
           </button>
-          <div v-if="taskCenterOpen" class="absolute right-0 top-[38px] z-[110]">
+          <span class="sr-only" role="status" aria-live="polite">{{ taskCenterLiveStatus }}</span>
+          <div v-if="taskCenterOpen" class="task-center-popover absolute right-0 top-[38px] z-[110]">
             <TaskCenterPanel :open="taskCenterOpen" @close="taskCenterOpen = false" />
           </div>
         </div>
@@ -976,10 +993,6 @@ function onMobileNavSelect(item: (typeof navItems.value)[number]): void {
   .app-header--nav-dense .header-search {
     width: clamp(250px, 21vw, 320px);
   }
-
-  .app-header--nav-dense .search-kbd {
-    display: none;
-  }
 }
 
 .app-header--measure-comfortable > .header-left,
@@ -1055,8 +1068,15 @@ function onMobileNavSelect(item: (typeof navItems.value)[number]): void {
   .brand-name {
     display: none;
   }
+  /* Keep the brand/menu trigger and the mobile navigation button from being
+     squeezed under the search box on 320px-class viewports. */
+  .header-left {
+    flex: none;
+    gap: 6px;
+  }
   .header-right {
     gap: 6px;
+    min-width: 0;
   }
   .search-kbd {
     display: none;
@@ -1065,7 +1085,7 @@ function onMobileNavSelect(item: (typeof navItems.value)[number]): void {
     display: flex;
     flex: 1;
     width: auto;
-    min-width: 120px;
+    min-width: 0;
     max-width: none;
     height: 34px;
     padding-left: 10px;
@@ -1075,6 +1095,25 @@ function onMobileNavSelect(item: (typeof navItems.value)[number]): void {
     font-size: 16px;
   }
   .theme-menu-btn {
+    display: none;
+  }
+
+  .task-center-popover {
+    position: fixed;
+    top: 64px;
+    left: 8px;
+    right: 8px;
+    display: flex;
+    justify-content: flex-end;
+  }
+}
+
+/* Ultra-narrow phones: Settings and Support remain available from the brand
+   menu and the mobile navigation menu, so reclaim their header width for the
+   search input and keep its option/filter controls inside the search box. */
+@media (max-width: 380px) {
+  [data-testid='header-settings-trigger'],
+  [data-testid='header-support-trigger'] {
     display: none;
   }
 }
